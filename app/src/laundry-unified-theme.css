@@ -1,0 +1,197 @@
+:root,
+body {
+  --jkr-theme-color: #0284c7;
+}
+
+.laundry-page-shell,
+main > div > div:first-child {
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+/* Top bar / header elements outside <main> */
+header h1,
+header h2,
+header .brand-title,
+header [class*="brand"] h1,
+header [class*="brand"] h2,
+header [class*="brand"] span:first-child,
+nav + div h1,
+nav + div h2,
+[class*="topbar"] h1,
+[class*="topbar"] h2,
+[class*="header"] h1,
+[class*="header"] h2 {
+  color: var(--jkr-theme-color, #0284c7) !important;
+}
+
+/* Avatar circle / badge sa top header */
+header [class*="avatar"],
+header [class*="badge"],
+[class*="topbar"] [class*="avatar"],
+[class*="header"] [class*="avatar"] {
+  background-color: var(--jkr-theme-color, #0284c7) !important;
+  border-color: var(--jkr-theme-color, #0284c7) !important;
+  color: #ffffff !important;
+}
+
+/* Buttons sa header / topbar */
+header button,
+[class*="topbar"] button,
+[class*="header"] button {
+  border-color: var(--jkr-theme-color, #0284c7) !important;
+}
+
+main h1 {
+  color: var(--jkr-theme-color, #0284c7) !important;
+  font-size: 24px !important;
+  font-weight: 800 !important;
+  line-height: 1.2 !important;
+  letter-spacing: -0.015em;
+  margin-top: 0 !important;
+}
+
+main h2,
+main h3 {
+  color: #0f172a;
+  font-weight: 700;
+}
+
+main section,
+main .card,
+main .panel,
+main [class*="card"],
+main [class*="panel"],
+main [class*="box"] {
+  border-radius: 10px;
+}
+
+main table thead tr {
+  background-color: var(--jkr-theme-color, #0284c7) !important;
+  color: #ffffff !important;
+}
+
+main table thead th {
+  color: #ffffff !important;
+  font-weight: 700 !important;
+  border-bottom: none !important;
+}
+
+main table tbody tr:hover {
+  background-color: color-mix(in srgb, var(--jkr-theme-color, #0284c7) 8%, #ffffff) !important;
+}
+
+main button[type="submit"],
+main .btn-primary,
+main [class*="primary-btn"] {
+  background-color: var(--jkr-theme-color, #0284c7) !important;
+  border-color: var(--jkr-theme-color, #0284c7) !important;
+  color: #ffffff !important;
+  border-radius: 8px;
+  font-weight: 700;
+}
+
+main input[type="text"],
+main input[type="number"],
+main input[type="date"],
+main input[type="email"],
+main input[type="password"],
+main select,
+main textarea {
+  border-radius: 7px !important;
+  border-color: #cbd5e1 !important;
+}
+
+main input:focus,
+main select:focus,
+main textarea:focus {
+  outline: none !important;
+  border-color: var(--jkr-theme-color, #0284c7) !important;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--jkr-theme-color, #0284c7) 18%, transparent) !important;
+}
+
+/* Minimal Top Header Style for JKR LAUNDRY POS v1.0 */
+header,
+[class*="topbar"],
+[class*="header-bar"],
+[class*="top-bar"] {
+  min-height: 54px !important;
+  height: auto !important;
+  padding-top: 8px !important;
+  padding-bottom: 8px !important;
+  background-color: #ffffff !important;
+  border-bottom: 1px solid #e2e8f0 !important;
+  box-shadow: none !important;
+}
+
+/* Hide extra tagline / trial pill / subrole noise in top header for minimal look */
+header p,
+header [class*="tagline"],
+header [class*="trial"],
+header [class*="badge"],
+[class*="topbar"] p,
+[class*="topbar"] [class*="trial"],
+[class*="header-bar"] p,
+[class*="header-bar"] [class*="trial"] {
+  display: none !important;
+}
+
+/* Keep brand title clean & theme-colored */
+header h1,
+header h2,
+header [class*="brand"] span,
+[class*="topbar"] h1,
+[class*="topbar"] h2,
+[class*="header-bar"] h1,
+[class*="header-bar"] h2 {
+  color: var(--jkr-theme-color, #0284c7) !important;
+  font-size: 17px !important;
+  font-weight: 800 !important;
+  margin: 0 !important;
+  letter-spacing: -0.01em;
+}
+
+/* Minimal avatar + owner label */
+header [class*="avatar"] {
+  width: 30px !important;
+  height: 30px !important;
+  font-size: 12px !important;
+  background-color: var(--jkr-theme-color, #0284c7) !important;
+  color: #ffffff !important;
+}
+
+/* Minimal Sign Out / action button */
+header button {
+  padding: 6px 12px !important;
+  font-size: 12px !important;
+  font-weight: 700 !important;
+  border-radius: 7px !important;
+  border: 1px solid #cbd5e1 !important;
+  background-color: #ffffff !important;
+  color: #334155 !important;
+  box-shadow: none !important;
+}
+
+header button:hover {
+  border-color: var(--jkr-theme-color, #0284c7) !important;
+  color: var(--jkr-theme-color, #0284c7) !important;
+  background-color: #f8fafc !important;
+}
+
+/* Compact Top Spacing Above Main Content */
+main,
+main > div,
+main > div > div:first-child,
+.laundry-page-shell {
+  padding-top: 8px !important;
+  margin-top: 0 !important;
+}
+
+main h1 {
+  margin-top: 0 !important;
+  padding-top: 0 !important;
+}
+
+main h1 + p {
+  margin-top: 2px !important;
+  margin-bottom: 10px !important;
+}

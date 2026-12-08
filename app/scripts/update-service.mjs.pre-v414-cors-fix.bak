@@ -1,0 +1,376 @@
+﻿import http from 'node:http'
+import { spawn } from 'node:child_process'
+import { createWriteStream, createReadStream } from 'node:fs'
+import { stat } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { pipeline } from 'node:stream/promises'
+import { Transform } from 'node:stream'
+
+const HOST = '127.0.0.1'
+const PORT = 4180
+const ALLOWED_ORIGIN = 'http://127.0.0.1:5180'
+const MAX_UPLOAD_SIZE = 100 * 1024 * 1024
+
+const PROJECT_ROOT = path.resolve(process.cwd())
+const SCRIPTS_DIR = path.join(PROJECT_ROOT, 'scripts')
+
+// Default target is the isolated test portable.
+// An optional command-line target is accepted only inside PROJECT_ROOT.
+const PORTABLE_ROOT = path.resolve(
+  process.argv[2] || path.join(PROJECT_ROOT, 'PORTABLE_TEST_V413_BASELINE')
+)
+
+const PRODUCTION_ROOT = path.resolve(
+  'C:\\Users\\ADMIN\\Documents\\KYRO_GRAPIX_POS_V4\\KYRO_GRAPIX_POS_V4.1.1_FINAL_STAGE'
+)
+
+const relativeTarget = path.relative(PROJECT_ROOT, PORTABLE_ROOT)
+
+if (
+  PORTABLE_ROOT.toLowerCase() === PRODUCTION_ROOT.toLowerCase() ||
+  relativeTarget === '..' ||
+  relativeTarget.startsWith(`..${path.sep}`) ||
+  path.isAbsolute(relativeTarget)
+) {
+  throw new Error('SAFETY BLOCK: Portable update target must be inside the development project.')
+}
+
+const EXPORT_SCRIPT = path.join(SCRIPTS_DIR, 'export-portable-update.ps1')
+const VALIDATOR_SCRIPT = path.join(SCRIPTS_DIR, 'validate-portable-update.ps1')
+const RESTORE_SCRIPT = path.join(SCRIPTS_DIR, 'restore-portable-update.ps1')
+
+let operationInProgress = false
+
+function sendJson(res, status, payload) {
+  if (res.headersSent || res.destroyed) return
+
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store'
+  })
+
+  res.end(JSON.stringify(payload))
+}
+
+function runPowerShell(args) {
+  return new Promise((resolve, reject) => {
+    const child = spawn('powershell.exe', args, {
+      cwd: PROJECT_ROOT,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe']
+    })
+
+    let stdout = ''
+    let stderr = ''
+
+    child.stdout.on('data', data => {
+      stdout += data.toString()
+    })
+
+    child.stderr.on('data', data => {
+      stderr += data.toString()
+    })
+
+    child.on('error', reject)
+
+    child.on('close', code => {
+      resolve({ stdout, stderr, code })
+    })
+  })
+}
+
+function powershellArgs(scriptPath, extraArgs = []) {
+  return [
+    '-NoProfile',
+    '-NonInteractive',
+    '-ExecutionPolicy',
+    'Bypass',
+    '-File',
+    scriptPath,
+    ...extraArgs
+  ]
+}
+
+function extractVersion(output) {
+  const match = output.match(/^APP VERSION:\s*(.+)$/m)
+  return match ? match[1].trim() : null
+}
+
+async function saveUploadedZip(req, folder) {
+  const contentType = String(req.headers['content-type'] || '')
+    .split(';')[0]
+    .trim()
+    .toLowerCase()
+
+  if (contentType !== 'application/zip') {
+    const error = new Error('Please upload a portable update ZIP file.')
+    error.statusCode = 415
+    throw error
+  }
+
+  const contentLength = Number(req.headers['content-length'] || 0)
+
+  if (
+    !Number.isSafeInteger(contentLength) ||
+    contentLength < 4 ||
+    contentLength > MAX_UPLOAD_SIZE
+  ) {
+    const error = new Error('Invalid or oversized update package.')
+    error.statusCode = 413
+    throw error
+  }
+
+  const zipPath = path.join(folder, 'portable-update.zip')
+  let uploadedBytes = 0
+
+  const sizeGuard = new Transform({
+    transform(chunk, encoding, callback) {
+      uploadedBytes += chunk.length
+
+      if (uploadedBytes > MAX_UPLOAD_SIZE) {
+        callback(new Error('Update package exceeds the upload size limit.'))
+        return
+      }
+
+      callback(null, chunk)
+    }
+  })
+
+  await pipeline(
+    req,
+    sizeGuard,
+    createWriteStream(zipPath, { flags: 'wx' })
+  )
+
+  if (uploadedBytes !== contentLength) {
+    throw new Error('Uploaded file size does not match Content-Length.')
+  }
+
+  return zipPath
+}
+
+const server = http.createServer(async (req, res) => {
+  const origin = req.headers.origin
+
+  if (req.method === 'GET' && req.url === '/health' && !origin) {
+    sendJson(res, 200, {
+      status: 'ready',
+      service: 'KYRO GRAPIX Portable Update Service',
+      target: PORTABLE_ROOT
+    })
+    return
+  }
+
+  if (origin !== ALLOWED_ORIGIN) {
+    res.writeHead(403)
+    res.end('Origin not allowed')
+    return
+  }
+
+  res.setHeader('Access-Control-Allow-Origin', ALLOWED_ORIGIN)
+  res.setHeader('Vary', 'Origin')
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
+  res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition')
+
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204)
+    res.end()
+    return
+  }
+
+  if (req.method === 'GET' && req.url === '/health') {
+    sendJson(res, 200, {
+      status: 'ready',
+      service: 'KYRO GRAPIX Portable Update Service',
+      target: PORTABLE_ROOT
+    })
+    return
+  }
+
+  if (
+    req.method !== 'POST' ||
+    !['/export', '/validate', '/update'].includes(req.url)
+  ) {
+    sendJson(res, 404, {
+      success: false,
+      message: 'Not found.'
+    })
+    return
+  }
+
+  if (operationInProgress) {
+    sendJson(res, 409, {
+      success: false,
+      message: 'Another update operation is already in progress.'
+    })
+    return
+  }
+
+  operationInProgress = true
+  let tempFolder = null
+
+  try {
+    if (req.url === '/export') {
+      console.log('Exporting portable update package...')
+
+      const result = await runPowerShell(
+        powershellArgs(EXPORT_SCRIPT, [
+          '-ProjectRoot',
+          PROJECT_ROOT
+        ])
+      )
+
+      if (result.code !== 0) {
+        throw new Error(
+          result.stderr || result.stdout || 'Portable update export failed.'
+        )
+      }
+
+      const match = result.stdout.match(/^ZIP_PATH:\s*(.+)$/m)
+
+      if (!match) {
+        throw new Error('Export script did not return the ZIP path.')
+      }
+
+      const zipPath = match[1].trim()
+      const zipName = path.basename(zipPath)
+      const zipInfo = await stat(zipPath)
+
+      if (!zipInfo.isFile() || zipInfo.size === 0) {
+        throw new Error('Generated update ZIP is missing or empty.')
+      }
+
+      res.writeHead(200, {
+        'Content-Type': 'application/zip',
+        'Content-Length': zipInfo.size,
+        'Content-Disposition': `attachment; filename="${zipName}"`,
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff'
+      })
+
+      await pipeline(createReadStream(zipPath), res)
+
+      console.log(`Portable update exported: ${zipName}`)
+      return
+    }
+
+    // Confirm that the test target still has the expected portable structure.
+    if (
+      !await stat(path.join(PORTABLE_ROOT, 'KyroGrapixLauncher.exe')).then(
+        item => item.isFile()
+      ).catch(() => false) ||
+      !await stat(path.join(PORTABLE_ROOT, 'POS', 'dist', 'index.html')).then(
+        item => item.isFile()
+      ).catch(() => false)
+    ) {
+      throw new Error('Test portable target is incomplete. Update cancelled.')
+    }
+
+    tempFolder = await mkdtemp(path.join(tmpdir(), 'kyro-portable-update-'))
+
+    const zipPath = await saveUploadedZip(req, tempFolder)
+
+    console.log('Validating portable update ZIP...')
+
+    const validation = await runPowerShell(
+      powershellArgs(VALIDATOR_SCRIPT, [
+        '-ZipPath',
+        zipPath
+      ])
+    )
+
+    const validationOutput = validation.stdout + '\n' + validation.stderr
+
+    if (
+      validation.code !== 0 ||
+      !/PORTABLE UPDATE VALIDATION:\s*PASSED/.test(validationOutput)
+    ) {
+      throw new Error(
+        validationOutput.trim() || 'Portable update validation failed.'
+      )
+    }
+
+    const appVersion = extractVersion(validationOutput)
+
+    if (!appVersion) {
+      throw new Error('Application version was not found in validation output.')
+    }
+
+    if (req.url === '/validate') {
+      sendJson(res, 200, {
+        success: true,
+        validated: true,
+        appVersion,
+        message: 'Portable update package validation passed.',
+        output: validationOutput
+      })
+
+      console.log(`Portable package validated: V${appVersion}`)
+      return
+    }
+
+    console.log(`Applying portable update V${appVersion}...`)
+
+    const update = await runPowerShell(
+      powershellArgs(RESTORE_SCRIPT, [
+        '-ZipPath',
+        zipPath,
+        '-PortableRoot',
+        PORTABLE_ROOT,
+        '-ConfirmRestore'
+      ])
+    )
+
+    const updateOutput = update.stdout + '\n' + update.stderr
+
+    if (
+      update.code !== 0 ||
+      !/PORTABLE UPDATE:\s*SUCCESS/.test(updateOutput)
+    ) {
+      throw new Error(
+        updateOutput.trim() || 'Portable update installation failed.'
+      )
+    }
+
+    sendJson(res, 200, {
+      success: true,
+      message: 'Portable update process completed.',
+      appVersion,
+      validationOutput,
+      updateOutput
+    })
+
+    console.log(`Portable update completed: V${appVersion}`)
+  } catch (error) {
+    console.error('Portable update service error:', error)
+
+    sendJson(res, error.statusCode || 500, {
+      success: false,
+      message: error.message || 'An unexpected error occurred.'
+    })
+  } finally {
+    if (tempFolder) {
+      try {
+        await rm(tempFolder, { recursive: true, force: true })
+      } catch (cleanupError) {
+        console.error('Temporary upload cleanup failed:', cleanupError)
+      }
+    }
+
+    operationInProgress = false
+  }
+})
+
+server.listen(PORT, HOST, () => {
+  console.log('')
+  console.log('KYRO GRAPIX PORTABLE UPDATE SERVICE')
+  console.log(`Running at http://${HOST}:${PORT}`)
+  console.log(`Development project: ${PROJECT_ROOT}`)
+  console.log(`Isolated test target: ${PORTABLE_ROOT}`)
+  console.log('Production target access: BLOCKED')
+  console.log('')
+})
+

@@ -1,0 +1,338 @@
+
+import packageJson from '../../package.json'
+import './AboutSystemPage.css'
+
+const developmentHistory = [
+  {
+    version: 'ORIGINAL SYSTEM',
+    date: 'November 18, 2026',
+    platform: 'Excel VBA · Windows Desktop',
+    status: 'Historical',
+    description:
+      'The original KYRO GRAPIX SYSTEM was developed using Excel 2021 VBA.',
+    features: [
+      'Pricing interface (frmPricing)',
+      'Order cart (frmOrderCart)',
+      'Receipt and PDF generation',
+    ],
+  },
+  {
+    version: 'V1',
+    date: 'November 24, 2026',
+    platform: 'Android · Kotlin · Jetpack Compose',
+    status: 'Historical',
+    description:
+      'The first Android POS foundation, built for offline operation using SQLite.',
+    features: [
+      'Dashboard',
+      'Product management',
+      'Cashier and sales transactions',
+      'Sales history',
+    ],
+  },
+  {
+    version: 'V2',
+    date: 'November 24, 2026',
+    platform: 'Android',
+    status: 'Historical',
+    description:
+      'Improved branding, receipts, and profit monitoring.',
+    features: [
+      'Improved user interface and branding',
+      'Receipt and PDF generation',
+      'Profit Counter',
+      'Profit Logs',
+    ],
+  },
+  {
+    version: 'V3',
+    date: 'November 24, 2026',
+    platform: 'Android',
+    status: 'Stable Baseline',
+    description:
+      'The Android system received an inventory and navigation upgrade.',
+    features: [
+      'Improved navigation',
+      'Inventory Management',
+      'Clickable More Options',
+      'Offline-first functionality',
+    ],
+  },
+  {
+    version: 'V4',
+    date: 'November 25, 2026',
+    platform: 'Android + PC',
+    status: 'Architecture Milestone',
+    description:
+      'The hybrid POS direction was established to support Android and PC with offline operation and synchronization.',
+    features: [
+      'Android SQLite database',
+      'PC React and TypeScript',
+      'PWA installation concept',
+      'Supabase / PostgreSQL cloud synchronization plan',
+      'Manual backup and synchronization architecture',
+    ],
+  },
+  {
+    version: 'V4.1',
+    date: 'November 26, 2026',
+    platform: 'Web POS',
+    status: 'Development Milestone',
+    description:
+      'The development direction shifted toward stabilizing the web-based POS foundation.',
+    features: [
+      'React and TypeScript foundation',
+      'Offline-first behavior',
+      'Core POS stabilization',
+      'Preparation for additional modules and reports',
+    ],
+  },
+  {
+    version: 'V4.1.9',
+    date: 'November 2026',
+    platform: 'Portable Windows Web POS',
+    status: 'Historical Development',
+    description:
+      'Portable launcher and application update infrastructure were developed. This milestone is recorded as development history, not as a fully verified release.',
+    features: [
+      'Portable Windows launcher',
+      'Local POS server',
+      'Default browser integration',
+      'ZIP application update',
+      'Backup and restore functionality',
+    ],
+  },
+  {
+    version: 'V4.1.9',
+    date: 'December 2026',
+    platform: 'Portable Windows Web POS',
+    status: 'Released',
+    description:
+      'Added quotation workflows, admin PIN protection, void audit logs, and expanded database backup controls.',
+    features: [
+      'Quotation Management and PDF generation',
+      'Admin PIN security',
+      'Sales transaction VOID with audit history',
+      'Quotation deletion controls',
+      'Expanded database backup and restore',
+    ],
+  },
+  {
+    version: 'V4.1.9',
+    date: 'December 3, 2026',
+    platform: 'Portable Windows Web POS',
+    status: 'Released',
+    description:
+      'Introduced the dedicated Order Management module for job orders and streamlined sidebar navigation.',
+    features: [
+      'Order Management module (Dexie v8 job orders table)',
+      'Job order status workflow (Pending, Layout, Printing, Ready for Pickup, Completed, Cancelled)',
+      'Deadline alerts, downpayment, and balance tracking',
+      'Printable A4 Job Order / Claim Slip PDF',
+      'One-click Convert to Sale into Sales History',
+      'Streamlined sidebar (removed unused Customers & Suppliers pages)',
+    ],
+  },
+  {
+    version: 'V4.1.9',
+    date: 'December 3, 2026',
+    platform: 'Portable Windows Web POS',
+    status: 'Released',
+    description:
+      'Improved New Sale cart workflow efficiency and hardened the local 1-Click Update service.',
+    features: [
+      'Direct numeric quantity input in New Sale Order Cart (bulk order support)',
+      'Auto-select quantity field on focus with minimum quantity guard',
+      'Dual-origin support (127.0.0.1:5180 & localhost:5180) for 1-Click Update',
+    ],
+  },
+]
+
+function AboutSystemPage() {
+  return (
+    <div className="about-system-page">
+      <div className="page-heading">
+        <div>
+          <h1>ABOUT THE SYSTEM</h1>
+          <p>System information, development history, and technical details.</p>
+        </div>
+      </div>
+
+      <section className="about-hero-card">
+        <div className="about-brand-mark">KG</div>
+        <div className="about-hero-text">
+          <span className="about-eyebrow">OFFLINE-FIRST POS MANAGEMENT SYSTEM</span>
+          <h2>KYRO GRAPIX POS</h2>
+          <p>Digital Designs and Services</p>
+          <div className="about-version-pill">
+            CURRENT APPLICATION VERSION: V{packageJson.version}
+          </div>
+        </div>
+      </section>
+
+      <section className="about-section">
+        <div className="about-section-heading">
+          <h2>System Information</h2>
+          <p>Current application identity and technology.</p>
+        </div>
+
+        <div className="about-info-grid">
+          <div className="about-info-card">
+            <span>System Name</span>
+            <strong>KYRO GRAPIX POS</strong>
+          </div>
+          <div className="about-info-card">
+            <span>Application Version</span>
+            <strong>V{packageJson.version}</strong>
+          </div>
+          <div className="about-info-card">
+            <span>Platform</span>
+            <strong>Portable Windows Web POS</strong>
+          </div>
+          <div className="about-info-card">
+            <span>Frontend</span>
+            <strong>React + TypeScript</strong>
+          </div>
+          <div className="about-info-card">
+            <span>Local Database</span>
+            <strong>IndexedDB + Dexie</strong>
+          </div>
+          <div className="about-info-card">
+            <span>Business</span>
+            <strong>Digital Designs and Services</strong>
+          </div>
+        </div>
+      </section>
+
+      <section className="about-section">
+        <div className="about-section-heading">
+          <h2>System Architecture</h2>
+          <p>Current portable Windows application architecture.</p>
+        </div>
+
+        <div className="about-architecture-grid">
+          <div className="about-architecture-card">
+            <span className="about-architecture-icon">01</span>
+            <div>
+              <strong>POS Interface</strong>
+              <p>React + TypeScript</p>
+            </div>
+          </div>
+          <div className="about-architecture-card">
+            <span className="about-architecture-icon">02</span>
+            <div>
+              <strong>Desktop Launcher</strong>
+              <p>C# / .NET Windows Forms</p>
+            </div>
+          </div>
+          <div className="about-architecture-card">
+            <span className="about-architecture-icon">03</span>
+            <div>
+              <strong>Local POS Address</strong>
+              <p>127.0.0.1:5180</p>
+            </div>
+          </div>
+          <div className="about-architecture-card">
+            <span className="about-architecture-icon">04</span>
+            <div>
+              <strong>Update Service</strong>
+              <p>127.0.0.1:4180</p>
+            </div>
+          </div>
+          <div className="about-architecture-card">
+            <span className="about-architecture-icon">05</span>
+            <div>
+              <strong>Application Files</strong>
+              <p>POS/dist</p>
+            </div>
+          </div>
+          <div className="about-architecture-card">
+            <span className="about-architecture-icon">06</span>
+            <div>
+              <strong>Database</strong>
+              <p>Local IndexedDB storage</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section className="about-section">
+        <div className="about-section-heading">
+          <h2>Development History</h2>
+          <p>Major milestones from the original Excel POS to the current portable application.</p>
+        </div>
+
+        <div className="about-grid-3" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '14px' }}>
+          <div className="about-info-card">
+            <span className="about-info-label">01 · Nov 18, 2026</span>
+            <div><span style={{ display: 'inline-block', fontSize: '11px', fontWeight: 700, padding: '2px 7px', borderRadius: '6px', background: '#eef2f6', color: '#111827', marginBottom: '6px' }}>ORIGINAL SYSTEM</span></div>
+            <strong className="about-info-value">Excel VBA Desktop POS</strong>
+            <p style={{ marginTop: 6, fontSize: 13, color: '#6b7280' }}>Pricing interface, order cart, and receipt PDFs.</p>
+          </div>
+          <div className="about-info-card">
+            <span className="about-info-label">02 · Nov 24, 2026</span>
+            <div><span style={{ display: 'inline-block', fontSize: '11px', fontWeight: 700, padding: '2px 7px', borderRadius: '6px', background: '#eef2f6', color: '#111827', marginBottom: '6px' }}>V1 – V2</span></div>
+            <strong className="about-info-value">Android Offline SQLite POS</strong>
+            <p style={{ marginTop: 6, fontSize: 13, color: '#6b7280' }}>Receipts, profit counter, and profit logs.</p>
+          </div>
+          <div className="about-info-card">
+            <span className="about-info-label">03 · Dec 2026</span>
+            <div><span style={{ display: 'inline-block', fontSize: '11px', fontWeight: 700, padding: '2px 7px', borderRadius: '6px', background: '#eef2f6', color: '#111827', marginBottom: '6px' }}>V4.0 – V4.1.9</span></div>
+            <strong className="about-info-value">Portable Windows Web POS</strong>
+            <p style={{ marginTop: 6, fontSize: 13, color: '#6b7280' }}>Dexie.js, Order Management, and 1-Click Update.</p>
+          </div>
+          <div className="about-info-card">
+            <span className="about-info-label">04 · Dec 4, 2026 · Released</span>
+            <div><span style={{ display: 'inline-block', fontSize: '11px', fontWeight: 700, padding: '2px 7px', borderRadius: '6px', background: '#eef2f6', color: '#111827', marginBottom: '6px' }}>V4.2.0</span></div>
+            <strong className="about-info-value">GitHub OTA Release</strong>
+            <p style={{ marginTop: 6, fontSize: 13, color: '#6b7280' }}>OTA updater and port 4180 service hardening.</p>
+          </div>
+        </div>
+      </section>
+<section className="about-section">
+        <div className="about-section-heading">
+          <h2>Future Development Roadmap</h2>
+          <p>Planned improvements and cross-device plans.</p>
+        </div>
+
+        <div className="about-grid-3" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '14px' }}>
+          <div className="about-info-card">
+            <span className="about-info-label">01 · Planned</span>
+            <div><span style={{ display: 'inline-block', fontSize: '11px', fontWeight: 700, padding: '2px 7px', borderRadius: '6px', background: '#eef2f6', color: '#111827', marginBottom: '6px' }}>V4.3</span></div>
+            <strong className="about-info-value">Offline &amp; Security</strong>
+            <p style={{ marginTop: 6, fontSize: 13, color: '#6b7280' }}>Backup reliability and local data safety.</p>
+          </div>
+          <div className="about-info-card">
+            <span className="about-info-label">02 · Future</span>
+            <div><span style={{ display: 'inline-block', fontSize: '11px', fontWeight: 700, padding: '2px 7px', borderRadius: '6px', background: '#eef2f6', color: '#111827', marginBottom: '6px' }}>ANDROID + DESKTOP</span></div>
+            <strong className="about-info-value">Cross-Device Sync</strong>
+            <p style={{ marginTop: 6, fontSize: 13, color: '#6b7280' }}>Sync across Windows desktop, phone, and tablet.</p>
+          </div>
+        </div>
+      </section>
+<section className="about-principles-card">
+        <h2>System Development Principles</h2>
+        <ul>
+          <li>Preserve existing business records and database information.</li>
+          <li>Create automatic database backups before application updates.</li>
+          <li>Validate update packages before installation.</li>
+          <li>Maintain offline operation as a core requirement.</li>
+          <li>Preserve backup, restore, and rollback capabilities.</li>
+          <li>Keep the existing working version available as a fallback.</li>
+          <li>Do not require a One-Time Update Authorization Code.</li>
+        </ul>
+      </section>
+
+      <footer className="about-system-footer">
+        <strong>KYRO GRAPIX POS</strong>
+        <span>OFFLINE-FIRST MANAGEMENT SYSTEM</span>
+        <small>BUILT BY: JUKER REYES</small>
+      </footer>
+    </div>
+  )
+}
+
+export default AboutSystemPage
+
+
+

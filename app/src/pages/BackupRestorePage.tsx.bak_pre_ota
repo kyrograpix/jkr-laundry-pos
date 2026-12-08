@@ -1,0 +1,1073 @@
+﻿import { useRef, useState } from 'react'
+import { db } from '../database/posDatabase'
+import packageJson from '../../package.json'
+
+function BackupRestorePage() {
+  const currentAppVersion = packageJson.version
+  const fileInputRef = useRef<HTMLInputElement>(null)
+const [selectedFile, setSelectedFile] = useState<File | null>(null)
+const [restoreLoading, setRestoreLoading] = useState(false)
+const [fileValidation, setFileValidation] = useState(false)
+const [safetyBackupReady, setSafetyBackupReady] = useState(false)
+const [restoreConfirmed, setRestoreConfirmed] = useState(false)
+  const [loading, setLoading] = useState(false)
+  const [message, setMessage] = useState('')
+  const [appUpdateFile, setAppUpdateFile] = useState<File | null>(null)
+const [updateLoading, setUpdateLoading] = useState(false)
+const [updateValidated, setUpdateValidated] = useState(false)
+const [newAppVersion, setNewAppVersion] = useState('')
+const [updateMessage, setUpdateMessage] = useState('')
+const [exportLoading, setExportLoading] = useState(false)
+const [exportMessage, setExportMessage] = useState('')
+const exportRequestRef = useRef(false)
+  const [backupInfo, setBackupInfo] = useState<{
+  products: number
+  salesTransactions: number
+  saleItems: number
+  profitLogs: number
+  quotations: number
+  quotationItems: number
+} | null>(null)
+
+const handleCreateSafetyBackup = async () => {
+  setLoading(true)
+  setMessage('')
+  setSafetyBackupReady(false)
+  setRestoreConfirmed(false)
+
+  try {
+    const currentData = await db.transaction(
+      'r',
+      [
+        db.products,
+      db.salesTransactions,
+      db.saleItems,
+      db.profitLogs,
+      db.quotations,
+      db.quotationItems,
+      db.salesVoidAudits,
+      db.appSettings,
+      db.orders,
+      db.inventoryItems,
+      ],
+      async () => {
+        const products = await db.products.toArray()
+        const salesTransactions = await db.salesTransactions.toArray()
+        const saleItems = await db.saleItems.toArray()
+        const profitLogs = await db.profitLogs.toArray()
+        const quotations = await db.quotations.toArray()
+        const quotationItems = await db.quotationItems.toArray()
+        const salesVoidAudits = await db.salesVoidAudits.toArray()
+        const appSettings = await db.appSettings.toArray()
+        const orders = await db.orders.toArray()
+        const inventoryItems = await db.inventoryItems.toArray()
+
+        return {
+          appName: 'KYRO GRAPIX POS V4.1',
+          databaseName: 'KyroGrapixPOSV4',
+          schemaVersion: 9,
+          backupDate: new Date().toISOString(),
+
+          recordCounts: {
+            products: products.length,
+            salesTransactions: salesTransactions.length,
+            saleItems: saleItems.length,
+            profitLogs: profitLogs.length,
+            quotations: quotations.length,
+            quotationItems: quotationItems.length,
+            salesVoidAudits: salesVoidAudits.length,
+            appSettings: appSettings.length,
+            orders: orders.length,
+            inventoryItems: inventoryItems.length,
+          },
+
+          data: {
+            products,
+            salesTransactions,
+            saleItems,
+            profitLogs,
+            quotations,
+            quotationItems,
+            salesVoidAudits,
+            appSettings,
+            orders,
+            inventoryItems,
+          },
+        }
+      }
+    )
+
+    const blob = new Blob(
+      [JSON.stringify(currentData, null, 2)],
+      { type: 'application/json' }
+    )
+
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    const timestamp = new Date()
+      .toISOString()
+      .replace(/[:.]/g, '-')
+
+    link.href = url
+    link.download = `KYRO_GRAPIX_POS_SAFETY_BACKUP_${timestamp}.json`
+
+    document.body.appendChild(link)
+    link.click()
+
+    setSafetyBackupReady(true)
+    setRestoreConfirmed(false)
+
+    document.body.removeChild(link)
+
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+
+    setMessage(
+      'SIX-TABLE SAFETY BACKUP DOWNLOAD STARTED. CHECK YOUR DOWNLOADS FOLDER BEFORE CONFIRMING.'
+    )
+  } catch (error) {
+    console.error('Safety backup failed:', error)
+    setMessage('SAFETY BACKUP FAILED. RESTORE IS NOT ALLOWED.')
+    setSafetyBackupReady(false)
+  } finally {
+    setLoading(false)
+  }
+}
+
+
+const handleValidateBackup = async () => {
+  if (!selectedFile) {
+    setMessage('PLEASE SELECT A BACKUP FILE FIRST.')
+    return
+  }
+
+  setRestoreLoading(true)
+  setMessage('')
+  setFileValidation(false)
+
+  try {
+    const fileText = await selectedFile.text()
+    const backup = JSON.parse(fileText)
+
+    if (
+      backup.appName !== 'KYRO GRAPIX POS V4.1' ||
+      backup.databaseName !== 'KyroGrapixPOSV4' ||
+      ![5, 6, 7, 8, 9].includes(backup.schemaVersion)
+    ) {
+      throw new Error('Invalid backup identity or schema version.')
+    }
+
+    const coreTables = [
+  'products',
+  'salesTransactions',
+  'saleItems',
+  'profitLogs',
+] as const
+
+const quotationTables = [
+  'quotations',
+  'quotationItems',
+] as const
+
+const v7Tables = [
+  'salesVoidAudits',
+  'appSettings',
+] as const
+
+const tablesToValidate =
+  backup.schemaVersion === 9
+    ? [...coreTables, ...quotationTables, ...v7Tables, 'orders', 'inventoryItems']
+    : backup.schemaVersion === 8
+      ? [...coreTables, ...quotationTables, ...v7Tables, 'orders']
+    : backup.schemaVersion === 7
+      ? [...coreTables, ...quotationTables, ...v7Tables]
+    : backup.schemaVersion === 6
+      ? [...coreTables, ...quotationTables]
+      : [...coreTables]
+
+    if (!backup.data || !backup.recordCounts) {
+      throw new Error('Missing backup data or record counts.')
+    }
+
+    for (const table of tablesToValidate) {
+      if (
+        !Array.isArray(backup.data[table]) ||
+        backup.recordCounts[table] !== backup.data[table].length
+      ) {
+        throw new Error(`Invalid data or record count: ${table}`)
+      }
+    }
+
+    if (backup.schemaVersion === 6) {
+      const quotationTables = [
+        'quotations',
+        'quotationItems',
+      ] as const
+
+      for (const table of quotationTables) {
+        if (
+          !Array.isArray(backup.data[table]) ||
+          backup.recordCounts[table] !== backup.data[table].length
+        ) {
+          throw new Error(`Invalid data or record count: ${table}`)
+        }
+      }
+
+      setMessage(
+        'BACKUP VALIDATION SUCCESSFUL. ALL SIX TABLES VERIFIED.'
+      )
+    } else {
+      setMessage(
+        'LEGACY V5 BACKUP VALIDATED. FOUR CORE TABLES VERIFIED. EXISTING QUOTATIONS WILL BE PRESERVED DURING RESTORE.'
+      )
+    }
+
+    setFileValidation(true)
+  } catch (error) {
+    console.error('Backup validation failed:', error)
+    setMessage('INVALID BACKUP FILE. RESTORE IS NOT ALLOWED.')
+    setFileValidation(false)
+  } finally {
+    setRestoreLoading(false)
+  }
+}
+
+
+
+
+
+const handleRestoreBackup = async () => {
+  if (!selectedFile || !fileValidation) {
+    setMessage('PLEASE VALIDATE A BACKUP FILE FIRST.')
+    return
+  }
+
+  if (!safetyBackupReady || !restoreConfirmed) {
+    setMessage('PLEASE CREATE AND CONFIRM YOUR SAFETY BACKUP FIRST.')
+    return
+  }
+
+  const confirmed = window.confirm(
+    'WARNING: This will replace your existing business data.\n\n' +
+    'V5: Replaces 4 core tables and preserves quotations, VOID audits, and Admin PIN.\n' +
+    'V6: Replaces 6 tables and preserves VOID audits and Admin PIN.\n' +
+    'V7: Replaces all 8 tables, including VOID audits and Admin PIN.\n\n' +
+    'Continue?'
+  )
+
+  if (!confirmed) return
+
+  setRestoreLoading(true)
+  setMessage('')
+
+  try {
+    const fileText = await selectedFile.text()
+    const backup = JSON.parse(fileText)
+
+    if (
+      backup.appName !== 'KYRO GRAPIX POS V4.1' ||
+      backup.databaseName !== 'KyroGrapixPOSV4' ||
+      ![5, 6, 7, 8, 9].includes(backup.schemaVersion)
+    ) {
+      throw new Error('Invalid backup identity or schema version.')
+    }
+
+    if (!backup.data || !backup.recordCounts) {
+      throw new Error('Missing backup data or record counts.')
+    }
+
+    const coreTables = [
+      'products',
+      'salesTransactions',
+      'saleItems',
+      'profitLogs',
+    ] as const
+
+    const quotationTables = [
+      'quotations',
+      'quotationItems',
+    ] as const
+
+    const v7Tables = [
+      'salesVoidAudits',
+      'appSettings',
+    ] as const
+
+    const tablesToRestore =
+      backup.schemaVersion === 9
+    ? [...coreTables, ...quotationTables, ...v7Tables, 'orders', 'inventoryItems']
+    : backup.schemaVersion === 8
+      ? [...coreTables, ...quotationTables, ...v7Tables, 'orders']
+    : backup.schemaVersion === 7
+      ? [...coreTables, ...quotationTables, ...v7Tables]
+        : backup.schemaVersion === 6
+          ? [...coreTables, ...quotationTables]
+          : [...coreTables]
+
+    for (const table of tablesToRestore) {
+      if (
+        !Array.isArray(backup.data[table]) ||
+        backup.recordCounts[table] !== backup.data[table].length
+      ) {
+        throw new Error(`Invalid backup data or record count: ${table}`)
+      }
+    }
+
+    await db.transaction(
+      'rw',
+      [
+        db.products,
+        db.salesTransactions,
+        db.saleItems,
+        db.profitLogs,
+        db.quotations,
+        db.quotationItems,
+        db.salesVoidAudits,
+        db.appSettings,
+      db.orders,
+      db.inventoryItems,
+      ],
+      async () => {
+        // Always restore core business tables
+        await db.products.clear()
+        await db.salesTransactions.clear()
+        await db.saleItems.clear()
+        await db.profitLogs.clear()
+
+        // V6 and V7 replace quotation data
+        if (backup.schemaVersion >= 6) {
+          await db.quotations.clear()
+          await db.quotationItems.clear()
+        }
+
+        // V7 replaces all eight tables
+        if (backup.schemaVersion >= 7) {
+          await db.salesVoidAudits.clear()
+          await db.appSettings.clear()
+        }
+        if (backup.schemaVersion >= 8 && Array.isArray(backup.data.orders)) {
+          await db.orders.clear()
+        }
+        if (backup.schemaVersion >= 9 && Array.isArray(backup.data.inventoryItems)) {
+          await db.inventoryItems.clear()
+        }
+
+        if (backup.data.products.length) {
+          await db.products.bulkPut(backup.data.products)
+        }
+
+        if (backup.data.salesTransactions.length) {
+          await db.salesTransactions.bulkPut(
+            backup.data.salesTransactions
+          )
+        }
+
+        if (backup.data.saleItems.length) {
+          await db.saleItems.bulkPut(backup.data.saleItems)
+        }
+
+        if (backup.data.profitLogs.length) {
+          await db.profitLogs.bulkPut(backup.data.profitLogs)
+        }
+
+        if (backup.schemaVersion >= 6) {
+          if (backup.data.quotations.length) {
+            await db.quotations.bulkPut(backup.data.quotations)
+          }
+
+          if (backup.data.quotationItems.length) {
+            await db.quotationItems.bulkPut(
+              backup.data.quotationItems
+            )
+          }
+        }
+
+        if (backup.schemaVersion >= 8 && Array.isArray(backup.data.orders) && backup.data.orders.length) {
+          await db.orders.bulkPut(backup.data.orders)
+        }
+        if (backup.schemaVersion >= 9 && Array.isArray(backup.data.inventoryItems) && backup.data.inventoryItems.length) {
+          await db.inventoryItems.bulkPut(backup.data.inventoryItems)
+        }
+        if (backup.schemaVersion >= 7) {
+          if (backup.data.salesVoidAudits.length) {
+            await db.salesVoidAudits.bulkPut(
+              backup.data.salesVoidAudits
+            )
+          }
+
+          if (backup.data.appSettings.length) {
+            await db.appSettings.bulkPut(backup.data.appSettings)
+          }
+        }
+      }
+    )
+
+    const quotationCount = await db.quotations.count()
+    const quotationItemCount = await db.quotationItems.count()
+    const voidAuditCount = await db.salesVoidAudits.count()
+    const appSettingsCount = await db.appSettings.count()
+
+    setBackupInfo({
+      products: backup.recordCounts.products,
+      salesTransactions: backup.recordCounts.salesTransactions,
+      saleItems: backup.recordCounts.saleItems,
+      profitLogs: backup.recordCounts.profitLogs,
+      quotations: quotationCount,
+      quotationItems: quotationItemCount,
+    })
+
+    setSelectedFile(null)
+    setFileValidation(false)
+    setSafetyBackupReady(false)
+    setRestoreConfirmed(false)
+
+    if (fileInputRef.current) {
+      fileInputRef.current.value = ''
+    }
+
+    setMessage(
+      `V${backup.schemaVersion} RESTORE SUCCESSFUL! ` +
+      `Products: ${backup.recordCounts.products}, ` +
+      `Sales: ${backup.recordCounts.salesTransactions}, ` +
+      `Sale Items: ${backup.recordCounts.saleItems}, ` +
+      `Profit Logs: ${backup.recordCounts.profitLogs}, ` +
+      `Quotations: ${quotationCount}, ` +
+      `Quotation Items: ${quotationItemCount}, ` +
+      `VOID Audits: ${voidAuditCount}, ` +
+      `App Settings: ${appSettingsCount}.`
+    )
+  } catch (error) {
+    console.error('Database restore failed:', error)
+    setMessage(
+      'RESTORE FAILED. THE DATABASE TRANSACTION WAS ROLLED BACK.'
+    )
+  } finally {
+    setRestoreLoading(false)
+  }
+}
+
+
+
+const handleExportSystemUpdate = async () => {
+  // Prevent duplicate export requests
+  if (exportRequestRef.current) {
+    console.warn('Export already in progress. Duplicate request blocked.')
+    return
+  }
+
+  exportRequestRef.current = true
+  setExportLoading(true)
+  setExportMessage('PREPARING PORTABLE SYSTEM UPDATE PACKAGE...')
+
+  try {
+    const response = await fetch((window.location.port === '5175' ? 'http://127.0.0.1:4180' : 'http://127.0.0.1:4179') + '/export', {
+      method: 'POST'
+    })
+
+    if (!response.ok) {
+      let message = 'SYSTEM UPDATE EXPORT FAILED.'
+
+      try {
+        const result = await response.json()
+        message = result.message || message
+      } catch {
+        // Keep fallback message
+      }
+
+      throw new Error(message)
+    }
+
+    const blob = await response.blob()
+
+    if (!blob.size) {
+      throw new Error('The update service returned an empty ZIP file.')
+    }
+
+    const disposition = response.headers.get('Content-Disposition') || ''
+    const filenameMatch = disposition.match(/filename="?([^";]+)"?/i)
+
+    const filename = filenameMatch?.[1] ||
+      `KYRO_GRAPIX_POS_UPDATE_V${currentAppVersion}.zip`
+
+    const downloadUrl = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+
+    link.href = downloadUrl
+    link.download = filename
+
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+
+    window.setTimeout(() => {
+      URL.revokeObjectURL(downloadUrl)
+    }, 2000)
+
+    setExportMessage(
+      `SYSTEM UPDATE PACKAGE CREATED: ${filename}. CHECK YOUR DOWNLOADS FOLDER.`
+    )
+
+  } catch (error) {
+    console.error('System update export failed:', error)
+
+    setExportMessage(
+      error instanceof Error
+        ? error.message
+        : 'SYSTEM UPDATE EXPORT FAILED.'
+    )
+
+  } finally {
+    exportRequestRef.current = false
+    setExportLoading(false)
+  }
+}
+
+
+const handleValidateApplicationUpdate = async () => {
+  if (!appUpdateFile) {
+    setUpdateMessage('PLEASE SELECT AN APPLICATION ZIP FILE.')
+    return
+  }
+
+
+  setUpdateLoading(true)
+  setUpdateValidated(false)
+  setNewAppVersion('')
+  setUpdateMessage('VALIDATING APPLICATION PACKAGE...')
+
+  try {
+    const response = await fetch((window.location.port === '5175' ? 'http://127.0.0.1:4180' : 'http://127.0.0.1:4179') + '/validate', {
+      method: 'POST',
+     headers: {
+  'Content-Type': 'application/zip'
+},
+      body: appUpdateFile
+    })
+
+    const result = await response.json()
+
+    if (!response.ok || !result.success || !result.validated) {
+      throw new Error(result.message || 'APPLICATION VALIDATION FAILED.')
+    }
+
+    const versionMatch = result.output.match(/APP VERSION:\s*(.+)/)
+
+    if (!versionMatch) {
+      throw new Error('APPLICATION VERSION COULD NOT BE VERIFIED.')
+    }
+
+    setNewAppVersion(versionMatch[1].trim())
+    setUpdateValidated(true)
+    setUpdateMessage('APPLICATION UPDATE PACKAGE VALIDATED SUCCESSFULLY.')
+  } catch (error) {
+    console.error('Application validation failed:', error)
+    setUpdateMessage(
+      error instanceof Error ? error.message : 'APPLICATION VALIDATION FAILED.'
+    )
+  } finally {
+    setUpdateLoading(false)
+  }
+}
+
+const handleUpdateApplication = async () => {
+  if (!appUpdateFile || !updateValidated) {
+    setUpdateMessage('PLEASE VALIDATE THE APPLICATION PACKAGE FIRST.')
+    return
+  }
+
+  if (newAppVersion === currentAppVersion) {
+    setUpdateMessage('THE SELECTED APPLICATION VERSION IS ALREADY INSTALLED.')
+    return
+  }
+
+  const confirmed = window.confirm(
+    `WARNING: You are about to update KYRO GRAPIX POS from version ${currentAppVersion} to ${newAppVersion}.\n\nA safety backup will be created before replacement.\n\nYour IndexedDB business data will not be included or replaced.\n\nContinue?`
+  )
+
+  if (!confirmed) return
+
+  setUpdateLoading(true)
+  setUpdateMessage('CREATING SAFETY BACKUP AND UPDATING APPLICATION...')
+
+  try {
+    const response = await fetch((window.location.port === '5175' ? 'http://127.0.0.1:4180' : 'http://127.0.0.1:4179') + '/update', {
+      method: 'POST',
+      headers: {
+  'Content-Type': 'application/zip'
+},
+      body: appUpdateFile
+    })
+
+    const result = await response.json()
+
+    if (!response.ok || !result.success) {
+      throw new Error(result.message || 'APPLICATION UPDATE FAILED.')
+    }
+
+    setUpdateValidated(false)
+    setUpdateMessage(
+      `APPLICATION UPDATE COMPLETED. VERSION: ${newAppVersion}. PLEASE RESTART THE APPLICATION AND VERIFY ITS OPERATION.`
+    )
+  } catch (error) {
+    console.error('Application update failed:', error)
+    setUpdateMessage(
+      error instanceof Error ? error.message : 'APPLICATION UPDATE FAILED.'
+    )
+  } finally {
+    setUpdateLoading(false)
+  }
+}
+
+  
+const handleExportBackup = async () => {
+  setLoading(true)
+  setMessage('')
+  setBackupInfo(null)
+
+  try {
+    const backupData = await db.transaction(
+      'r',
+      [
+        db.products,
+db.salesTransactions,
+db.saleItems,
+db.profitLogs,
+db.quotations,
+db.quotationItems,
+db.salesVoidAudits,
+db.appSettings,
+      db.orders,
+      db.inventoryItems,
+      ],
+      async () => {
+        const products = await db.products.toArray()
+        const salesTransactions = await db.salesTransactions.toArray()
+        const saleItems = await db.saleItems.toArray()
+        const profitLogs = await db.profitLogs.toArray()
+        const quotations = await db.quotations.toArray()
+        const quotationItems = await db.quotationItems.toArray()
+        const salesVoidAudits = await db.salesVoidAudits.toArray()
+        const appSettings = await db.appSettings.toArray()
+        const orders = await db.orders.toArray()
+        const inventoryItems = await db.inventoryItems.toArray()
+        return {
+          appName: 'KYRO GRAPIX POS V4.1',
+          databaseName: 'KyroGrapixPOSV4',
+          schemaVersion: 9,
+          backupDate: new Date().toISOString(),
+
+          recordCounts: {
+            products: products.length,
+            salesTransactions: salesTransactions.length,
+            saleItems: saleItems.length,
+            profitLogs: profitLogs.length,
+            quotations: quotations.length,
+            quotationItems: quotationItems.length,
+            salesVoidAudits: salesVoidAudits.length,
+            appSettings: appSettings.length,
+            orders: orders.length,
+            inventoryItems: inventoryItems.length,
+          },
+
+          data: {
+            products,
+            salesTransactions,
+            saleItems,
+            profitLogs,
+            quotations,
+            quotationItems,
+            salesVoidAudits,
+            appSettings,
+            orders,
+            inventoryItems,
+          },
+        }
+      }
+    )
+
+    const jsonContent = JSON.stringify(backupData, null, 2)
+
+    const backupBlob = new Blob([jsonContent], {
+      type: 'application/json',
+    })
+
+    const downloadUrl = URL.createObjectURL(backupBlob)
+    const link = document.createElement('a')
+
+    const dateStamp = new Date()
+      .toISOString()
+      .replace(/[:.]/g, '-')
+
+    link.href = downloadUrl
+    link.download = `KYRO_GRAPIX_POS_BACKUP_${dateStamp}.json`
+
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+
+    setTimeout(() => {
+      URL.revokeObjectURL(downloadUrl)
+    }, 1000)
+
+    setBackupInfo(backupData.recordCounts)
+
+    setMessage(
+      'BACKUP FILE GENERATED SUCCESSFULLY. CHECK YOUR DOWNLOADS FOLDER.'
+    )
+  } catch (error) {
+    console.error('Backup export failed:', error)
+    setMessage('BACKUP FAILED. YOUR DATABASE WAS NOT CHANGED.')
+  } finally {
+    setLoading(false)
+  }
+}
+
+  
+
+return (
+  <>
+    <div className="page-heading backup-page-heading">
+      <div>
+        <h1>BACKUP & RESTORE</h1>
+        <p>Manage, update, and protect your KYRO GRAPIX POS system.</p>
+      </div>
+      <div className="backup-offline-tag">
+        <span className="backup-status-dot" />
+        OFFLINE DATA PROTECTION
+      </div>
+    </div>
+
+    <section className="backup-restore-panel backup-modern-layout">
+
+      {/* SYSTEM UPDATE */}
+      <div className="backup-modern-card">
+        <div className="backup-modern-heading">
+          <div className="backup-modern-icon">↑</div>
+          <div>
+            <h3>SYSTEM UPDATE</h3>
+            <p>Upgrade your application using a local update ZIP package.</p>
+          </div>
+          <span className="backup-modern-tag">LOCAL UPDATE</span>
+        </div>
+
+        <div className="backup-version-grid">
+          <div className="backup-version-card">
+            <span>CURRENT VERSION</span>
+            <strong>{currentAppVersion}</strong>
+            <small>Currently installed</small>
+          </div>
+
+          <div className={`backup-version-card ${updateValidated ? 'is-validated' : ''}`}>
+            <span>NEW VERSION</span>
+            <strong>{newAppVersion || 'NOT VALIDATED'}</strong>
+            <small>
+              {updateValidated ? 'Package successfully verified' : 'Awaiting package validation'}
+            </small>
+          </div>
+        </div>
+
+        <div className="backup-update-upload">
+          <div className="backup-upload-icon">ZIP</div>
+          <div className="backup-upload-content">
+            <strong>Select Local Update Package</strong>
+            <p>Choose a KYRO GRAPIX POS application update ZIP file.</p>
+            <input
+              type="file"
+              className="backup-file-input"
+              accept=".zip,application/zip"
+              onChange={(event) => {
+                setAppUpdateFile(event.target.files?.[0] ?? null)
+                setUpdateValidated(false)
+                setNewAppVersion('')
+                setUpdateMessage('')
+              }}
+            />
+            {appUpdateFile && (
+              <div className="backup-selected-file">
+                <span>Selected package</span>
+                <strong>{appUpdateFile.name}</strong>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="backup-action-row">
+          <button
+            type="button"
+            className="backup-modern-button backup-button-outline"
+            onClick={handleValidateApplicationUpdate}
+            disabled={!appUpdateFile || updateLoading}
+          >
+            {updateLoading ? 'VALIDATING...' : '✓ VALIDATE PACKAGE'}
+          </button>
+
+          <button
+            type="button"
+            className="backup-modern-button backup-button-primary"
+            onClick={handleUpdateApplication}
+            disabled={
+              !updateValidated ||
+              updateLoading ||
+              newAppVersion === currentAppVersion
+            }
+          >
+            {updateLoading ? 'UPDATING...' : '↑ INSTALL UPDATE'}
+          </button>
+        </div>
+
+        {updateValidated && (
+          <div className="backup-modern-success">
+            <strong>✓ PACKAGE VALIDATED</strong>
+            <span>The application update package passed validation.</span>
+          </div>
+        )}
+
+        {updateValidated && newAppVersion === currentAppVersion && (
+          <div className="backup-modern-notice">
+            This version is already installed. No update is necessary.
+          </div>
+        )}
+
+        {updateMessage && (
+          <div className="backup-modern-message" role="status">
+            {updateMessage}
+          </div>
+        )}
+
+        <div className="backup-export-area">
+          <div className="backup-export-copy">
+            <strong>EXPORT SYSTEM UPDATE</strong>
+            <p>Create an application-only ZIP package for another POS computer.</p>
+          </div>
+
+          <button
+            type="button"
+            className="backup-modern-button backup-button-primary"
+            onClick={handleExportSystemUpdate}
+            disabled={exportLoading || updateLoading}
+          >
+            {exportLoading ? 'CREATING PACKAGE...' : '↓ EXPORT UPDATE ZIP'}
+          </button>
+        </div>
+
+        {exportMessage && (
+          <div className="backup-modern-message" role="status">
+            {exportMessage}
+          </div>
+        )}
+      </div>
+
+      {/* DATABASE BACKUP */}
+      <div className="backup-modern-card">
+        <div className="backup-modern-heading">
+          <div className="backup-modern-icon">▤</div>
+          <div>
+            <h3>DATABASE BACKUP</h3>
+            <p>Create a downloadable copy of your business records.</p>
+          </div>
+          <span className="backup-modern-tag">DATA PROTECTION</span>
+        </div>
+
+        <div className="backup-info-banner">
+          <span className="backup-info-icon">i</span>
+          <p>
+            Your database backup includes products, sales, profit logs,
+            quotations, VOID audit records, and application settings.
+            Exporting a backup does not change your existing records.
+          </p>
+        </div>
+
+        <div className="backup-database-action">
+          <div>
+            <strong>Export Database Backup</strong>
+            <p>Save your current POS database as a JSON backup file.</p>
+          </div>
+
+          <button
+            type="button"
+            className="backup-modern-button backup-button-primary"
+            onClick={handleExportBackup}
+            disabled={loading}
+          >
+            {loading ? 'CREATING BACKUP...' : '↓ EXPORT DATABASE'}
+          </button>
+        </div>
+
+        {backupInfo && (
+          <div className="backup-record-summary backup-modern-summary">
+            <div className="backup-summary-title">
+              <strong>BACKUP RECORD SUMMARY</strong>
+              <span>Export completed</span>
+            </div>
+
+            <div className="backup-summary-grid">
+              <div className="backup-summary-card">
+                <span>Products</span>
+                <strong>{backupInfo.products}</strong>
+              </div>
+
+              <div className="backup-summary-card">
+                <span>Sales Transactions</span>
+                <strong>{backupInfo.salesTransactions}</strong>
+              </div>
+
+              <div className="backup-summary-card">
+                <span>Sale Items</span>
+                <strong>{backupInfo.saleItems}</strong>
+              </div>
+
+              <div className="backup-summary-card">
+                <span>Profit Logs</span>
+                <strong>{backupInfo.profitLogs}</strong>
+              </div>
+
+              <div className="backup-summary-card">
+                <span>Quotations</span>
+                <strong>{backupInfo.quotations}</strong>
+              </div>
+
+              <div className="backup-summary-card">
+                <span>Quotation Items</span>
+                <strong>{backupInfo.quotationItems}</strong>
+              </div>
+            </div>
+          </div>
+        )}
+
+          </div>
+
+      {/* DATABASE RESTORE */}
+      <div className="backup-modern-card">
+        <div className="backup-modern-heading">
+          <div className="backup-modern-icon backup-restore-icon">↻</div>
+          <div>
+            <h3>RESTORE DATABASE</h3>
+            <p>Recover your POS records from a previously exported backup.</p>
+          </div>
+          <span className="backup-modern-tag backup-restore-tag">RECOVERY</span>
+        </div>
+
+        <div className="backup-restore-warning">
+          <strong>Important: Database replacement</strong>
+          <p>
+            Restoring a backup replaces the applicable existing database
+            tables. Always create and save a safety backup before proceeding.
+          </p>
+        </div>
+
+        <div className="backup-restore-upload">
+          <strong>Select Database Backup File</strong>
+          <p>Choose a valid KYRO GRAPIX POS JSON backup file.</p>
+
+          <input
+            ref={fileInputRef}
+            className="backup-file-input"
+            type="file"
+            accept=".json,application/json"
+            onChange={(event) => {
+              const file = event.target.files?.[0] ?? null
+
+              setSelectedFile(file)
+              setFileValidation(false)
+              setSafetyBackupReady(false)
+              setRestoreConfirmed(false)
+              setMessage('')
+            }}
+          />
+
+          {selectedFile && (
+            <div className="backup-selected-file">
+              <span>Selected backup</span>
+              <strong>{selectedFile.name}</strong>
+            </div>
+          )}
+        </div>
+
+        <div className="backup-action-row">
+          <button
+            type="button"
+            className="backup-modern-button backup-button-outline"
+            onClick={handleValidateBackup}
+            disabled={!selectedFile || restoreLoading}
+          >
+            {restoreLoading ? 'PROCESSING...' : '✓ VALIDATE BACKUP'}
+          </button>
+        </div>
+
+        {fileValidation && (
+          <div className="backup-modern-success">
+            <strong>✓ BACKUP VALIDATED</strong>
+            <span>The selected backup passed the current validation checks.</span>
+          </div>
+        )}
+
+        {fileValidation && (
+          <div className="backup-safety-section backup-modern-safety">
+            <div className="backup-safety-heading">
+              <div className="backup-safety-icon">!</div>
+              <div>
+                <strong>SAFETY BACKUP PROTECTION</strong>
+                <span>REQUIRED BEFORE RESTORE</span>
+              </div>
+            </div>
+
+            <p>
+              Download a separate backup of your current database.
+              Check that the file has been saved before confirming restoration.
+            </p>
+
+            <button
+              type="button"
+              className="backup-modern-button backup-button-warning"
+              onClick={handleCreateSafetyBackup}
+              disabled={loading || safetyBackupReady}
+            >
+              {loading
+                ? 'CREATING SAFETY BACKUP...'
+                : safetyBackupReady
+                  ? '✓ SAFETY BACKUP DOWNLOAD STARTED'
+                  : '↓ CREATE SAFETY BACKUP'}
+            </button>
+
+            {safetyBackupReady && (
+              <label className="backup-safety-confirm backup-modern-confirm">
+                <input
+                  type="checkbox"
+                  checked={restoreConfirmed}
+                  onChange={(event) =>
+                    setRestoreConfirmed(event.target.checked)
+                  }
+                />
+                <span>
+                  I HAVE CHECKED AND SAVED MY SAFETY BACKUP FILE.
+                </span>
+              </label>
+            )}
+
+            {safetyBackupReady && (
+              <button
+                type="button"
+                className="backup-modern-button backup-button-danger"
+                onClick={handleRestoreBackup}
+                disabled={!restoreConfirmed || restoreLoading || loading}
+              >
+                {restoreLoading ? 'RESTORING DATABASE...' : '↻ RESTORE DATABASE'}
+              </button>
+            )}
+          </div>
+        )}
+
+        {message && (
+          <div className="backup-modern-message" role="status">
+            {message}
+          </div>
+        )}
+      </div>
+
+    </section>
+  </>
+)
+}
+
+export default BackupRestorePage
+
+

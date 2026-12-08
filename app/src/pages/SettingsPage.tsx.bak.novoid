@@ -1,0 +1,1120 @@
+import { DEFAULT_LAUNDRY_RATES, loadLaundryRates, saveLaundryRates, type LaundryRatesConfig } from '../utils/laundryRates'
+import { getStoredCredentials } from './LoginPage'
+import {
+  applyThemeColorToDocument,
+  compressImageFile,
+  DEFAULT_BRANDING,
+  loadCustomBranding,
+  saveCustomBranding,
+  type CustomBrandingSettings,
+} from '../utils/brandingTheme'
+
+import { useEffect, useState } from 'react'
+import {
+  isAdminPinConfigured,
+  setAdminPin,
+  verifyAdminPin,
+} from '../utils/adminPin'
+
+function SettingsPage() {
+  const [pinConfigured, setPinConfigured] = useState(false)
+  const [laundryRates, setLaundryRates] = useState<LaundryRatesConfig>(() => loadLaundryRates())
+  const [ratesSavedBanner, setRatesSavedBanner] = useState<string>('')
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [currentPin, setCurrentPin] = useState('')
+  const [newPin, setNewPin] = useState('')
+  const [confirmPin, setConfirmPin] = useState('')
+  const [ownerUser, setOwnerUser] = useState(() => getStoredCredentials().ownerUser)
+  const [ownerPass, setOwnerPass] = useState(() => getStoredCredentials().ownerPass)
+  const [cashierUser, setCashierUser] = useState(() => getStoredCredentials().cashierUser)
+  const [cashierPass, setCashierPass] = useState(() => getStoredCredentials().cashierPass)
+  const [showOwnerPass, setShowOwnerPass] = useState(false)
+  const [showCashierPass, setShowCashierPass] = useState(false)
+  const [credMessage, setCredMessage] = useState('')
+  const [credMessageType, setCredMessageType] = useState<'success' | 'error'>('success')
+  const [brandingForm, setBrandingForm] = useState<CustomBrandingSettings>(DEFAULT_BRANDING)
+  const [brandingMsg, setBrandingMsg] = useState('')
+  const [brandingMsgType, setBrandingMsgType] = useState<'success' | 'error'>('success')
+
+  useEffect(() => {
+    loadCustomBranding().then(setBrandingForm)
+  }, [])
+
+  async function handleLogoUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    if (!file) return
+    try {
+      const dataUrl = await compressImageFile(file, 440, 120)
+      setBrandingForm((prev) => ({ ...prev, businessLogoUrl: dataUrl }))
+      setBrandingMsg('')
+    } catch {
+      setBrandingMsgType('error')
+      setBrandingMsg('Hindi mabasa ang napiling business logo image.')
+    }
+  }
+
+  async function handleAvatarUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    if (!file) return
+    try {
+      const dataUrl = await compressImageFile(file, 160, 160)
+      setBrandingForm((prev) => ({ ...prev, ownerAvatarUrl: dataUrl }))
+      setBrandingMsg('')
+    } catch {
+      setBrandingMsgType('error')
+      setBrandingMsg('Hindi mabasa ang napiling owner profile photo.')
+    }
+  }
+
+  async function handleSaveBranding(e: React.FormEvent) {
+    e.preventDefault()
+    try {
+      await saveCustomBranding({
+        ...brandingForm,
+        businessName: brandingForm.businessName.trim() || DEFAULT_BRANDING.businessName,
+        businessTagline: brandingForm.businessTagline.trim() || DEFAULT_BRANDING.businessTagline,
+        businessAddress: brandingForm.businessAddress.trim() || DEFAULT_BRANDING.businessAddress,
+        businessContact: brandingForm.businessContact.trim() || DEFAULT_BRANDING.businessContact,
+        ownerDisplayName: brandingForm.ownerDisplayName.trim() || DEFAULT_BRANDING.ownerDisplayName,
+        ownerRoleLabel: brandingForm.ownerRoleLabel.trim() || DEFAULT_BRANDING.ownerRoleLabel,
+      })
+      setBrandingMsgType('success')
+      setBrandingMsg('Business Logo, Owner Profile, at System Theme saved!')
+    } catch {
+      setBrandingMsgType('error')
+      setBrandingMsg('Hindi ma-save ang branding settings.')
+    }
+  }
+
+  function handleSaveCredentials(event: React.FormEvent) {
+    event.preventDefault()
+    if (!ownerUser.trim() || !ownerPass.trim()) {
+      setCredMessageType('error')
+      setCredMessage('Kailangan may username at password/PIN ang Owner account.')
+      return
+    }
+    if (!cashierUser.trim() || !cashierPass.trim()) {
+      setCredMessageType('error')
+      setCredMessage('Kailangan may username at password/PIN ang Cashier account.')
+      return
+    }
+    if (ownerUser.trim().toLowerCase() === cashierUser.trim().toLowerCase()) {
+      setCredMessageType('error')
+      setCredMessage('Hindi pwedeng magkapareho ang username ng Owner at Cashier.')
+      return
+    }
+    localStorage.setItem(
+      'JKR_POS_v4_credentials',
+      JSON.stringify({
+        ownerUser: ownerUser.trim(),
+        ownerPass: ownerPass.trim(),
+        cashierUser: cashierUser.trim(),
+        cashierPass: cashierPass.trim(),
+      })
+    )
+    setCredMessageType('success')
+    setCredMessage('POS Sign-In credentials updated! Gagamitin na ito sa susunod na Sign In.')
+  }
+
+  const [message, setMessage] = useState('')
+  const [messageType, setMessageType] = useState<'success' | 'error'>('success')
+
+  useEffect(() => {
+    let active = true
+
+    isAdminPinConfigured()
+      .then((configured) => {
+        if (active) setPinConfigured(configured)
+      })
+      .catch((error) => {
+        console.error('Unable to load PIN settings:', error)
+        if (active) {
+          setMessage('UNABLE TO LOAD SECURITY SETTINGS.')
+          setMessageType('error')
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+
+    return () => {
+      active = false
+    }
+  }, [])
+
+  async function handleSavePin(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setMessage('')
+
+    if (!/^\d{4,8}$/.test(newPin)) {
+      setMessage('NEW PIN MUST CONTAIN 4 TO 8 DIGITS.')
+      setMessageType('error')
+      return
+    }
+
+    if (newPin !== confirmPin) {
+      setMessage('NEW PIN AND CONFIRM PIN DO NOT MATCH.')
+      setMessageType('error')
+      return
+    }
+
+    setSaving(true)
+
+    try {
+      if (pinConfigured) {
+        const valid = await verifyAdminPin(currentPin)
+
+        if (!valid) {
+          setMessage('CURRENT ADMIN PIN IS INCORRECT.')
+          setMessageType('error')
+          return
+        }
+      }
+
+      await setAdminPin(newPin)
+      setPinConfigured(true)
+      setCurrentPin('')
+      setNewPin('')
+      setConfirmPin('')
+      setMessage(
+        pinConfigured
+          ? 'ADMIN PIN CHANGED SUCCESSFULLY.'
+          : 'ADMIN PIN SETUP COMPLETED SUCCESSFULLY.'
+      )
+      setMessageType('success')
+    } catch (error) {
+      console.error('Unable to save Admin PIN:', error)
+      setMessage(
+        error instanceof Error ? error.message : 'UNABLE TO SAVE ADMIN PIN.'
+      )
+      setMessageType('error')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div
+      className="settings-grid"
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '24px',
+        maxWidth: '720px',
+      }}
+    >
+            {/* PRIORITY 0: BUSINESS BRANDING, OWNER PROFILE & THEME COLOR */}
+      <section
+        className="settings-card"
+        style={{
+          backgroundColor: '#ffffff',
+          border: '1px solid #e2e8f0',
+          borderRadius: '14px',
+          padding: '24px 28px',
+          boxShadow: '0 2px 8px rgba(15, 23, 42, 0.04)',
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '12px',
+            paddingBottom: '16px',
+            borderBottom: '1px solid #f1f5f9',
+            marginBottom: '20px',
+          }}
+        >
+          <div>
+            <h2 style={{ margin: 0, fontSize: '16px', fontWeight: 800, letterSpacing: '0.02em', color: '#0284c7' }}>
+              BUSINESS BRANDING, OWNER PROFILE &amp; THEME
+            </h2>
+            <p style={{ margin: '3px 0 0', fontSize: '13px', color: '#64748b' }}>
+              Customize your store logo, header name, owner photo/name, and POS accent color.
+            </p>
+          </div>
+          <span
+            style={{
+              padding: '5px 12px',
+              borderRadius: '9999px',
+              backgroundColor: 'var(--jkr-primary-soft, #dbeafe)',
+              border: '1px solid var(--jkr-primary-border, #93c5fd)',
+              color: 'var(--jkr-primary, #1d4ed8)',
+              fontSize: '11px',
+              fontWeight: 700,
+            }}
+          >
+            CUSTOMIZABLE
+          </span>
+        </div>
+
+        <form onSubmit={handleSaveBranding} style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+          {/* Business Logo & Store Name */}
+          <div style={{ backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px', padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <strong style={{ fontSize: '12px', color: '#334155', letterSpacing: '0.04em' }}>STORE LOGO &amp; HEADER TITLE</strong>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap' }}>
+              <img
+                src={brandingForm.businessLogoUrl || '/jkr-pos-logo.png'}
+                alt="Logo Preview"
+                style={{ height: '48px', maxWidth: '210px', objectFit: 'contain', background: '#fff', border: '1px solid #cbd5e1', borderRadius: '8px', padding: '4px 10px' }}
+              />
+              <label style={{ padding: '8px 14px', borderRadius: '8px', background: 'var(--jkr-primary, #1d4ed8)', color: '#fff', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}>
+                Upload Business Logo
+                <input type="file" accept="image/png,image/jpeg,image/webp" onChange={handleLogoUpload} style={{ display: 'none' }} />
+              </label>
+              {brandingForm.businessLogoUrl && (
+                <button
+                  type="button"
+                  onClick={() => setBrandingForm((p) => ({ ...p, businessLogoUrl: '' }))}
+                  style={{ padding: '8px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', background: '#fff', color: '#475569', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}
+                >
+                  Reset Logo
+                </button>
+              )}
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px' }}>
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Business / POS Name</label>
+                <input
+                  type="text"
+                  value={brandingForm.businessName}
+                  onChange={(e) => setBrandingForm((p) => ({ ...p, businessName: e.target.value }))}
+                  placeholder="JKR LAUNDRY POS"
+                  style={{ width: '100%', padding: '9px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px' }}
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Tagline / Subtitle</label>
+                <input
+                  type="text"
+                  value={brandingForm.businessTagline}
+                  onChange={(e) => setBrandingForm((p) => ({ ...p, businessTagline: e.target.value }))}
+                  placeholder="Wash & Fold • Stain Treatment • DIGITAL SERVICES • Dry Cleaning"
+                  style={{ width: '100%', padding: '9px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px' }}
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Business Address</label>
+                <input
+                  type="text"
+                  value={brandingForm.businessAddress}
+                  onChange={(e) => setBrandingForm((p) => ({ ...p, businessAddress: e.target.value }))}
+                  placeholder="P3, BRGY. MANCRUZ, DAET, CAMARINES NORTE"
+                  style={{ width: '100%', padding: '9px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px' }}
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Contact Number</label>
+                <input
+                  type="text"
+                  value={brandingForm.businessContact}
+                  onChange={(e) => setBrandingForm((p) => ({ ...p, businessContact: e.target.value }))}
+                  placeholder="0992 - 846 - 7502"
+                  style={{ width: '100%', padding: '9px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px' }}
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Owner Photo & Display Name */}
+          <div style={{ backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px', padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <strong style={{ fontSize: '12px', color: '#334155', letterSpacing: '0.04em' }}>OWNER PROFILE (TOP-RIGHT HEADER)</strong>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap' }}>
+              {brandingForm.ownerAvatarUrl ? (
+                <img
+                  src={brandingForm.ownerAvatarUrl}
+                  alt="Owner Avatar"
+                  style={{ width: '44px', height: '44px', borderRadius: '9999px', objectFit: 'cover', border: '2px solid var(--jkr-primary, #1d4ed8)' }}
+                />
+              ) : (
+                <div style={{ width: '44px', height: '44px', borderRadius: '9999px', background: 'var(--jkr-primary, #1d4ed8)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: '13px' }}>
+                  {(brandingForm.ownerDisplayName || 'JKR').slice(0, 3).toUpperCase()}
+                </div>
+              )}
+              <label style={{ padding: '8px 14px', borderRadius: '8px', background: 'var(--jkr-primary, #1d4ed8)', color: '#fff', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}>
+                Upload Owner Photo
+                <input type="file" accept="image/png,image/jpeg,image/webp" onChange={handleAvatarUpload} style={{ display: 'none' }} />
+              </label>
+              {brandingForm.ownerAvatarUrl && (
+                <button
+                  type="button"
+                  onClick={() => setBrandingForm((p) => ({ ...p, ownerAvatarUrl: '' }))}
+                  style={{ padding: '8px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', background: '#fff', color: '#475569', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}
+                >
+                  Remove Photo
+                </button>
+              )}
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px' }}>
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Owner Display Name</label>
+                <input
+                  type="text"
+                  value={brandingForm.ownerDisplayName}
+                  onChange={(e) => setBrandingForm((p) => ({ ...p, ownerDisplayName: e.target.value }))}
+                  placeholder="e.g., Juan Dela Cruz"
+                  style={{ width: '100%', padding: '9px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px' }}
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>Role / Branch Label</label>
+                <input
+                  type="text"
+                  value={brandingForm.ownerRoleLabel}
+                  onChange={(e) => setBrandingForm((p) => ({ ...p, ownerRoleLabel: e.target.value }))}
+                  placeholder="Personal POS"
+                  style={{ width: '100%', padding: '9px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px' }}
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Editable System Theme Color */}
+          <div style={{ backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px', padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <strong style={{ fontSize: '12px', color: '#334155', letterSpacing: '0.04em' }}>SYSTEM THEME COLOR</strong>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+              {[
+                { label: 'Royal Blue', hex: '#1d4ed8' },
+                { label: 'Sky Cyan', hex: '#0284c7' },
+                { label: 'Emerald', hex: '#059669' },
+                { label: 'Royal Purple', hex: '#7c3aed' },
+                { label: 'Crimson', hex: '#dc2626' },
+                { label: 'Slate Dark', hex: '#334155' },
+              ].map((preset) => (
+                <button
+                  key={preset.hex}
+                  type="button"
+                  onClick={() => {
+                    setBrandingForm((p) => ({ ...p, primaryColor: preset.hex }))
+                    applyThemeColorToDocument(preset.hex)
+                  }}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    padding: '6px 12px',
+                    borderRadius: '9999px',
+                    border: brandingForm.primaryColor.toLowerCase() === preset.hex ? `2px solid ${preset.hex}` : '1px solid #cbd5e1',
+                    background: '#fff',
+                    fontSize: '12px',
+                    fontWeight: 700,
+                    color: '#1e293b',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <span style={{ width: '14px', height: '14px', borderRadius: '9999px', background: preset.hex }} />
+                  {preset.label}
+                </button>
+              ))}
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '5px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', background: '#fff', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}>
+                Custom:
+                <input
+                  type="color"
+                  value={brandingForm.primaryColor}
+                  onChange={(e) => {
+                    const val = e.target.value
+                    setBrandingForm((p) => ({ ...p, primaryColor: val }))
+                    applyThemeColorToDocument(val)
+                  }}
+                  style={{ width: '28px', height: '24px', border: 'none', background: 'transparent', cursor: 'pointer' }}
+                />
+              </label>
+            </div>
+          </div>
+
+          {brandingMsg && (
+            <div style={{ padding: '10px 14px', borderRadius: '8px', fontSize: '13px', fontWeight: 600, background: brandingMsgType === 'success' ? '#dbeafe' : '#fee2e2', color: brandingMsgType === 'success' ? '#1e40af' : '#991b1b' }}>
+              {brandingMsg}
+            </div>
+          )}
+
+          <div>
+            <button
+              type="submit"
+              style={{
+                padding: '11px 20px',
+                borderRadius: '8px',
+                border: 'none',
+                backgroundColor: 'var(--jkr-primary, #1d4ed8)',
+                color: '#ffffff',
+                fontSize: '13px',
+                fontWeight: 700,
+                letterSpacing: '0.03em',
+                cursor: 'pointer',
+              }}
+            >
+              SAVE BRANDING &amp; THEME
+            </button>
+          </div>
+        </form>
+      </section>
+
+      {/* PRIORITY 1: POS SIGN-IN CREDENTIALS */}
+      <section
+        className="settings-card"
+        style={{
+          backgroundColor: '#ffffff',
+          border: '1px solid #e2e8f0',
+          borderRadius: '14px',
+          padding: '24px 28px',
+          boxShadow: '0 2px 8px rgba(15, 23, 42, 0.04)',
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '12px',
+            paddingBottom: '16px',
+            borderBottom: '1px solid #f1f5f9',
+            marginBottom: '20px',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+            <div
+              style={{
+                width: '44px',
+                height: '44px',
+                borderRadius: '12px',
+                backgroundColor: '#ecfdf5',
+                border: '1px solid #93c5fd',
+                color: '#1d4ed8',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+              }}
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4" />
+              </svg>
+            </div>
+            <div>
+              <h2 style={{ margin: 0, fontSize: '16px', fontWeight: 800, letterSpacing: '0.02em', color: '#0284c7' }}>
+                POS SIGN-IN CREDENTIALS
+              </h2>
+              <p style={{ margin: '3px 0 0', fontSize: '13px', color: '#64748b' }}>
+                Manage Owner and Cashier login credentials used to access the POS system.
+              </p>
+            </div>
+          </div>
+
+          <span
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              padding: '5px 12px',
+              borderRadius: '9999px',
+              backgroundColor: '#f0fdf4',
+              border: '1px solid #93c5fd',
+              color: '#1d4ed8',
+              fontSize: '11px',
+              fontWeight: 700,
+              letterSpacing: '0.03em',
+            }}
+          >
+            {"\u2713"} ACTIVE
+          </span>
+        </div>
+
+        <form
+          onSubmit={handleSaveCredentials}
+          className="settings-form"
+          style={{ display: 'flex', flexDirection: 'column', gap: '18px', maxWidth: '540px' }}
+        >
+          {/* Owner Account Group */}
+          <div
+            style={{
+              backgroundColor: '#f8fafc',
+              border: '1px solid #e2e8f0',
+              borderRadius: '10px',
+              padding: '16px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '12px',
+            }}
+          >
+            <div style={{ fontSize: '12px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: '#475569' }}>
+              Owner Account (Full Access)
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '12px' }}>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '13px', fontWeight: 600, color: '#334155' }}>
+                <span>Username</span>
+                <input
+                  type="text"
+                  value={ownerUser}
+                  onChange={(e) => {
+                    setOwnerUser(e.target.value)
+                    setCredMessage('')
+                  }}
+                  placeholder="owner"
+                  required
+                  style={{
+                    width: '100%',
+                    padding: '9px 10px',
+                    borderRadius: '8px',
+                    border: '1px solid #cbd5e1',
+                    backgroundColor: '#ffffff',
+                    fontSize: '14px',
+                    color: '#0f172a',
+                    boxSizing: 'border-box',
+                  }}
+                />
+              </label>
+
+              <label style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '13px', fontWeight: 600, color: '#334155' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span>Password / PIN</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowOwnerPass((v) => !v)}
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      padding: 0,
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      color: '#1d4ed8',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {showOwnerPass ? 'Hide' : 'Show'}
+                  </button>
+                </div>
+                <input
+                  type={showOwnerPass ? 'text' : 'password'}
+                  value={ownerPass}
+                  onChange={(e) => {
+                    setOwnerPass(e.target.value)
+                    setCredMessage('')
+                  }}
+                  placeholder="Enter password or PIN"
+                  required
+                  style={{
+                    width: '100%',
+                    padding: '9px 10px',
+                    borderRadius: '8px',
+                    border: '1px solid #cbd5e1',
+                    backgroundColor: '#ffffff',
+                    fontSize: '14px',
+                    color: '#0f172a',
+                    boxSizing: 'border-box',
+                  }}
+                />
+              </label>
+            </div>
+          </div>
+
+          {/* Cashier Account Group */}
+          <div
+            style={{
+              backgroundColor: '#f8fafc',
+              border: '1px solid #e2e8f0',
+              borderRadius: '10px',
+              padding: '16px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '12px',
+            }}
+          >
+            <div style={{ fontSize: '12px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: '#475569' }}>
+              Cashier Account (Frontline POS)
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '12px' }}>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '13px', fontWeight: 600, color: '#334155' }}>
+                <span>Username</span>
+                <input
+                  type="text"
+                  value={cashierUser}
+                  onChange={(e) => {
+                    setCashierUser(e.target.value)
+                    setCredMessage('')
+                  }}
+                  placeholder="cashier"
+                  required
+                  style={{
+                    width: '100%',
+                    padding: '9px 10px',
+                    borderRadius: '8px',
+                    border: '1px solid #cbd5e1',
+                    backgroundColor: '#ffffff',
+                    fontSize: '14px',
+                    color: '#0f172a',
+                    boxSizing: 'border-box',
+                  }}
+                />
+              </label>
+
+              <label style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '13px', fontWeight: 600, color: '#334155' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span>Password / PIN</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowCashierPass((v) => !v)}
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      padding: 0,
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      color: '#1d4ed8',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {showCashierPass ? 'Hide' : 'Show'}
+                  </button>
+                </div>
+                <input
+                  type={showCashierPass ? 'text' : 'password'}
+                  value={cashierPass}
+                  onChange={(e) => {
+                    setCashierPass(e.target.value)
+                    setCredMessage('')
+                  }}
+                  placeholder="Enter password or PIN"
+                  required
+                  style={{
+                    width: '100%',
+                    padding: '9px 10px',
+                    borderRadius: '8px',
+                    border: '1px solid #cbd5e1',
+                    backgroundColor: '#ffffff',
+                    fontSize: '14px',
+                    color: '#0f172a',
+                    boxSizing: 'border-box',
+                  }}
+                />
+              </label>
+            </div>
+          </div>
+
+          <small style={{ fontSize: '12px', color: '#64748b', lineHeight: 1.5 }}>
+            Separate from the POS Voiding Credential. Changes take effect on the next POS sign-in.
+          </small>
+
+          <div>
+            <button
+              type="submit"
+              className="settings-primary-button"
+              style={{
+                padding: '11px 20px',
+                borderRadius: '8px',
+                fontSize: '13px',
+                fontWeight: 700,
+                letterSpacing: '0.03em',
+              }}
+            >
+              UPDATE SIGN-IN CREDENTIALS
+            </button>
+          </div>
+
+          {credMessage && (
+            <div className={`settings-message ${credMessageType}`} role="status">
+              {credMessage}
+            </div>
+          )}
+        </form>
+      </section>
+
+      {/* PRIORITY 2: POS VOIDING CREDENTIAL */}
+      <section
+        className="settings-card"
+        style={{
+          backgroundColor: '#ffffff',
+          border: '1px solid #e2e8f0',
+          borderRadius: '14px',
+          padding: '24px 28px',
+          boxShadow: '0 2px 8px rgba(15, 23, 42, 0.04)',
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '12px',
+            paddingBottom: '16px',
+            borderBottom: '1px solid #f1f5f9',
+            marginBottom: '20px',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+            <div
+              style={{
+                width: '44px',
+                height: '44px',
+                borderRadius: '12px',
+                backgroundColor: '#ecfdf5',
+                border: '1px solid #93c5fd',
+                color: '#1d4ed8',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+              }}
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+              </svg>
+            </div>
+            <div>
+              <h2 style={{ margin: 0, fontSize: '16px', fontWeight: 800, letterSpacing: '0.02em', color: '#0284c7' }}>
+                POS VOIDING CREDENTIAL
+              </h2>
+              <p style={{ margin: '3px 0 0', fontSize: '13px', color: '#64748b' }}>
+                Configure or update the numeric PIN required for voiding sales and protected actions.
+              </p>
+            </div>
+          </div>
+
+          {pinConfigured && (
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '5px 12px',
+                borderRadius: '9999px',
+                backgroundColor: '#f0fdf4',
+                border: '1px solid #93c5fd',
+                color: '#1d4ed8',
+                fontSize: '11px',
+                fontWeight: 700,
+                letterSpacing: '0.03em',
+              }}
+            >
+              {"\u2713"} PIN CONFIGURED
+            </span>
+          )}
+        </div>
+
+        <form
+          onSubmit={handleSavePin}
+          className="settings-form"
+          style={{ display: 'flex', flexDirection: 'column', gap: '14px', maxWidth: '540px' }}
+        >
+          {pinConfigured && (
+            <label style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '13px', fontWeight: 600, color: '#334155' }}>
+              <span>Current Voiding PIN</span>
+              <input
+                type="password"
+                inputMode="numeric"
+                autoComplete="current-password"
+                maxLength={8}
+                value={currentPin}
+                onChange={(event) =>
+                  setCurrentPin(event.target.value.replace(/\D/g, ''))
+                }
+                placeholder="Enter current PIN"
+                required
+                style={{
+                  width: '100%',
+                  padding: '9px 10px',
+                  borderRadius: '8px',
+                  border: '1px solid #cbd5e1',
+                  backgroundColor: '#ffffff',
+                  fontSize: '14px',
+                  color: '#0f172a',
+                  boxSizing: 'border-box',
+                }}
+              />
+            </label>
+          )}
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px' }}>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '13px', fontWeight: 600, color: '#334155' }}>
+              <span>New Voiding PIN</span>
+              <input
+                type="password"
+                inputMode="numeric"
+                autoComplete="new-password"
+                maxLength={8}
+                value={newPin}
+                onChange={(event) =>
+                  setNewPin(event.target.value.replace(/\D/g, ''))
+                }
+                placeholder="Enter 4 to 8 digits"
+                required
+                style={{
+                  width: '100%',
+                  padding: '9px 10px',
+                  borderRadius: '8px',
+                  border: '1px solid #cbd5e1',
+                  backgroundColor: '#ffffff',
+                  fontSize: '14px',
+                  color: '#0f172a',
+                  boxSizing: 'border-box',
+                }}
+              />
+            </label>
+
+            <label style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '13px', fontWeight: 600, color: '#334155' }}>
+              <span>Confirm Voiding PIN</span>
+              <input
+                type="password"
+                inputMode="numeric"
+                autoComplete="new-password"
+                maxLength={8}
+                value={confirmPin}
+                onChange={(event) =>
+                  setConfirmPin(event.target.value.replace(/\D/g, ''))
+                }
+                placeholder="Re-enter new PIN"
+                required
+                style={{
+                  width: '100%',
+                  padding: '9px 10px',
+                  borderRadius: '8px',
+                  border: '1px solid #cbd5e1',
+                  backgroundColor: '#ffffff',
+                  fontSize: '14px',
+                  color: '#0f172a',
+                  boxSizing: 'border-box',
+                }}
+              />
+            </label>
+          </div>
+
+          <small style={{ fontSize: '12px', color: '#64748b', lineHeight: 1.5 }}>
+            Use a numeric PIN with 4 to 8 digits. Keep your POS Voiding Credential confidential.
+          </small>
+
+          <div>
+            <button
+              type="submit"
+              className="settings-primary-button"
+              disabled={loading || saving}
+              style={{
+                padding: '11px 20px',
+                borderRadius: '8px',
+                fontSize: '13px',
+                fontWeight: 700,
+                letterSpacing: '0.03em',
+              }}
+            >
+              {saving
+                ? 'SAVING...'
+                : pinConfigured
+                  ? 'UPDATE VOIDING PIN'
+                  : 'SET UP VOIDING PIN'}
+            </button>
+          </div>
+
+          {message && (
+            <div
+              className={`settings-message ${messageType}`}
+              role="status"
+            >
+              {message}
+            </div>
+          )}
+        </form>
+      </section>
+    
+      {/* Laundry Service Rates Editor */}
+      <div
+        style={{
+          marginTop: '18px',
+          backgroundColor: '#ffffff',
+          border: '1.5px solid #0284c7',
+          borderRadius: '10px',
+          overflow: 'hidden',
+        }}
+      >
+        <div
+          style={{
+            backgroundColor: '#0284c7',
+            color: '#ffffff',
+            padding: '10px 14px',
+            fontWeight: 700,
+            fontSize: '14px',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+          }}
+        >
+          <span>Laundry Service Rates (Service Type &amp; Add-ons)</span>
+          {ratesSavedBanner && (
+            <span style={{ backgroundColor: '#e0f2fe', color: '#0369a1', padding: '2px 8px', borderRadius: '6px', fontSize: '11.5px' }}>
+              {ratesSavedBanner}
+            </span>
+          )}
+        </div>
+
+        <div style={{ padding: '14px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '10px' }}>
+            <div>
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#0f172a', marginBottom: '4px' }}>
+                Wash, Dry &amp; Fold (₱ / kg)
+              </label>
+              <input
+                type="number"
+                min={0}
+                step="0.5"
+                value={laundryRates.washDryFoldRate}
+                onChange={(e) => setLaundryRates({ ...laundryRates, washDryFoldRate: Number(e.target.value) })}
+                style={{ width: '100%', boxSizing: 'border-box', padding: '7px 10px', borderRadius: '7px', border: '1px solid #cbd5e1' }}
+              />
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#0f172a', marginBottom: '4px' }}>
+                Wash Only (₱ / kg)
+              </label>
+              <input
+                type="number"
+                min={0}
+                step="0.5"
+                value={laundryRates.washOnlyRate}
+                onChange={(e) => setLaundryRates({ ...laundryRates, washOnlyRate: Number(e.target.value) })}
+                style={{ width: '100%', boxSizing: 'border-box', padding: '7px 10px', borderRadius: '7px', border: '1px solid #cbd5e1' }}
+              />
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#0f172a', marginBottom: '4px' }}>
+                Dry Only (₱ / kg)
+              </label>
+              <input
+                type="number"
+                min={0}
+                step="0.5"
+                value={laundryRates.dryOnlyRate}
+                onChange={(e) => setLaundryRates({ ...laundryRates, dryOnlyRate: Number(e.target.value) })}
+                style={{ width: '100%', boxSizing: 'border-box', padding: '7px 10px', borderRadius: '7px', border: '1px solid #cbd5e1' }}
+              />
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#0f172a', marginBottom: '4px' }}>
+                Comforter (₱ / pc)
+              </label>
+              <input
+                type="number"
+                min={0}
+                step="1"
+                value={laundryRates.comforterRate}
+                onChange={(e) => setLaundryRates({ ...laundryRates, comforterRate: Number(e.target.value) })}
+                style={{ width: '100%', boxSizing: 'border-box', padding: '7px 10px', borderRadius: '7px', border: '1px solid #cbd5e1' }}
+              />
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#0f172a', marginBottom: '4px' }}>
+                Blanket (₱ / pc)
+              </label>
+              <input
+                type="number"
+                min={0}
+                step="1"
+                value={laundryRates.blanketRate}
+                onChange={(e) => setLaundryRates({ ...laundryRates, blanketRate: Number(e.target.value) })}
+                style={{ width: '100%', boxSizing: 'border-box', padding: '7px 10px', borderRadius: '7px', border: '1px solid #cbd5e1' }}
+              />
+            </div>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '10px' }}>
+            <div>
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#0f172a', marginBottom: '4px' }}>
+                Fabric Conditioner (₱ / kg)
+              </label>
+              <input
+                type="number"
+                min={0}
+                step="1"
+                value={laundryRates.fabConPerKg}
+                onChange={(e) => setLaundryRates({ ...laundryRates, fabConPerKg: Number(e.target.value) })}
+                style={{ width: '100%', boxSizing: 'border-box', padding: '7px 10px', borderRadius: '7px', border: '1px solid #cbd5e1' }}
+              />
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#0f172a', marginBottom: '4px' }}>
+                Stain Removal (₱ / kg)
+              </label>
+              <input
+                type="number"
+                min={0}
+                step="1"
+                value={laundryRates.stainRemovalPerKg}
+                onChange={(e) => setLaundryRates({ ...laundryRates, stainRemovalPerKg: Number(e.target.value) })}
+                style={{ width: '100%', boxSizing: 'border-box', padding: '7px 10px', borderRadius: '7px', border: '1px solid #cbd5e1' }}
+              />
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#0f172a', marginBottom: '4px' }}>
+                Express Service Fee (₱)
+              </label>
+              <input
+                type="number"
+                min={0}
+                step="1"
+                value={laundryRates.expressFee}
+                onChange={(e) => setLaundryRates({ ...laundryRates, expressFee: Number(e.target.value) })}
+                style={{ width: '100%', boxSizing: 'border-box', padding: '7px 10px', borderRadius: '7px', border: '1px solid #cbd5e1' }}
+              />
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
+            <button
+              type="button"
+              onClick={() => {
+                const reset = saveLaundryRates(DEFAULT_LAUNDRY_RATES)
+                setLaundryRates(reset)
+                setRatesSavedBanner('Reset to default rates')
+              }}
+              style={{
+                padding: '8px 12px',
+                borderRadius: '7px',
+                border: '1px solid #cbd5e1',
+                backgroundColor: '#f8fafc',
+                color: '#334155',
+                fontWeight: 700,
+                fontSize: '12.5px',
+                cursor: 'pointer',
+              }}
+            >
+              Reset Default
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const saved = saveLaundryRates(laundryRates)
+                setLaundryRates(saved)
+                setRatesSavedBanner('Saved! Applied to Laundry Orders')
+              }}
+              style={{
+                padding: '8px 16px',
+                borderRadius: '7px',
+                border: 'none',
+                backgroundColor: '#0284c7',
+                color: '#ffffff',
+                fontWeight: 700,
+                fontSize: '12.5px',
+                cursor: 'pointer',
+              }}
+            >
+              Save Laundry Rates
+            </button>
+          </div>
+        </div>
+      </div>
+</div>
+  )
+}
+
+export default SettingsPage

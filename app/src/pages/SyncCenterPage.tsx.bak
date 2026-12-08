@@ -1,0 +1,126 @@
+import { useEffect, useState } from 'react'
+import {
+  APP_VERSION,
+  checkAndApplyAndroidOta,
+  pushAllLocalToCloud,
+  setCloudSyncEnabled,
+  setStoreSyncId,
+  subscribeSyncStatus,
+  type SyncStatusState,
+} from '../services/cloudSyncService'
+import { getOrCreateDeviceId } from '../utils/deviceActivation'
+
+export default function SyncCenterPage() {
+  const [syncState, setSyncState] = useState<SyncStatusState | null>(null)
+  const [storeIdInput, setStoreIdInput] = useState('')
+  const [feedback, setFeedback] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    return subscribeSyncStatus((st) => {
+      setSyncState(st)
+      setStoreIdInput(st.storeSyncId)
+    })
+  }, [])
+
+  if (!syncState) return null
+
+  async function handleSaveStoreId() {
+    if (!storeIdInput.trim()) return
+    setStoreSyncId(storeIdInput)
+    setFeedback('Na-update na ang Store Sync ID! Nagsi-sync na sa linked devices.')
+  }
+
+  async function handleForcePush() {
+    setBusy(true)
+    setFeedback('Ina-upload ang lahat ng local records sa Firebase Cloud...')
+    const count = await pushAllLocalToCloud()
+    setBusy(false)
+    setFeedback(`Tapos na! Na-sync ang ${count} local records sa cloud.`)
+  }
+
+  async function handleCheckOta() {
+    setBusy(true)
+    setFeedback('Nagche-check ng update sa GitHub Releases...')
+    const res = await checkAndApplyAndroidOta()
+    setBusy(false)
+    setFeedback(res.message)
+  }
+
+  return (
+    <div style={{ display: 'grid', gap: '20px', maxWidth: '820px' }}>
+      <div className="page-heading">
+        <div>
+          <h1>Sync Center (v2.0)</h1>
+          <p>Real-Time & Offline Cloud Sync sa pagitan ng Web POS at Android App</p>
+        </div>
+      </div>
+
+      <div style={{ background: '#fff', borderRadius: '12px', padding: '20px', border: '1.5px solid var(--jkr-theme-color, #0284c7)', display: 'grid', gap: '16px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+
+          <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 600, cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={syncState.syncEnabled}
+              onChange={(e) => setCloudSyncEnabled(e.target.checked)}
+            />
+            Enable Cloud Sync
+          </label>
+        </div>
+
+        <div style={{ borderTop: '1px solid #f1f5f9', paddingTop: '16px' }}>
+          <label style={{ display: 'block', fontWeight: 700, fontSize: '13px', marginBottom: '6px' }}>
+            Shared Store Sync ID (I-match ito sa Web POS at Android App para mag-sync ang data)
+          </label>
+          <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+            <input
+              type="text"
+              value={storeIdInput}
+              onChange={(e) => setStoreIdInput(e.target.value.toUpperCase())}
+              style={{ flex: 1, minWidth: '220px', padding: '9px 10px', borderRadius: '8px', border: '1.5px solid var(--jkr-theme-color, #0284c7)', fontFamily: 'monospace', fontWeight: 700 }}
+            />
+            <button
+              type="button"
+              onClick={handleSaveStoreId}
+              style={{ padding: '10px 16px', borderRadius: '8px', border: 'none', background: '#0f172a', color: '#fff', fontWeight: 600, cursor: 'pointer' }}
+            >
+              Link Store ID
+            </button>
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', borderTop: '1px solid #f1f5f9', paddingTop: '16px' }}>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={handleForcePush}
+            style={{ padding: '10px 16px', borderRadius: '8px', border: '1.5px solid var(--jkr-theme-color, #0284c7)', background: '#f8fafc', fontWeight: 600, cursor: 'pointer' }}
+          >
+            {syncState.isSyncing ? 'Syncing...' : 'Force Sync Local Data Now'}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={handleCheckOta}
+            style={{ padding: '10px 16px', borderRadius: '8px', border: '1.5px solid var(--jkr-theme-color, #0284c7)', background: '#f8fafc', fontWeight: 600, cursor: 'pointer' }}
+          >
+            Check GitHub App Update
+          </button>
+        </div>
+
+        {syncState.lastError && (
+          <div style={{ padding: '9px 10px', borderRadius: '8px', background: '#fef2f2', color: '#b91c1c', fontSize: '13px' }}>
+            Sync Notice: {syncState.lastError}
+          </div>
+        )}
+
+        {feedback && (
+          <div style={{ padding: '9px 10px', borderRadius: '8px', background: '#f0fdf4', color: '#15803d', fontSize: '13px', fontWeight: 600 }}>
+            {feedback}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}

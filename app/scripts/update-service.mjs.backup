@@ -1,0 +1,402 @@
+
+import http from 'node:http'
+import { spawn } from 'node:child_process'
+import { createWriteStream, createReadStream } from 'node:fs'
+import { stat } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { pipeline } from 'node:stream/promises'
+import { Transform } from 'node:stream'
+
+const HOST = '127.0.0.1'
+const PORT = 4179
+const ALLOWED_ORIGIN = 'http://localhost:5175'
+const MAX_UPLOAD_SIZE = 100 * 1024 * 1024
+
+let updateInProgress = false
+
+function runPowerShell(args) {
+  return new Promise((resolve, reject) => {
+    const child = spawn('powershell.exe', args, {
+      cwd: process.cwd(),
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe']
+    })
+
+    let stdout = ''
+    let stderr = ''
+
+    child.stdout.on('data', data => {
+      stdout += data.toString()
+    })
+
+    child.stderr.on('data', data => {
+      stderr += data.toString()
+    })
+
+    child.on('error', reject)
+
+    child.on('close', code => {
+      resolve({ stdout, stderr, code })
+    })
+  })
+}
+
+const server = http.createServer(async (req, res) => {
+  const origin = req.headers.origin
+
+  // HEALTH CHECK
+  if (req.method === 'GET' && req.url === '/health' && !origin) {
+    res.writeHead(200, {
+      'Content-Type': 'application/json'
+    })
+
+    res.end(JSON.stringify({
+      status: 'ready',
+      service: 'KYRO GRAPIX Update Service'
+    }))
+
+    return
+  }
+
+  // ORIGIN SECURITY
+  if (origin !== ALLOWED_ORIGIN) {
+    res.writeHead(403)
+    res.end('Origin not allowed')
+    return
+  }
+
+  res.setHeader('Access-Control-Allow-Origin', ALLOWED_ORIGIN)
+  res.setHeader('Vary', 'Origin')
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
+  res.setHeader(
+    'Access-Control-Expose-Headers',
+    'Content-Disposition'
+  )
+
+  // PREFLIGHT
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204)
+    res.end()
+    return
+  }
+
+  // HEALTH CHECK WITH ALLOWED ORIGIN
+  if (req.method === 'GET' && req.url === '/health') {
+    res.writeHead(200, {
+      'Content-Type': 'application/json'
+    })
+
+    res.end(JSON.stringify({
+      status: 'ready',
+      service: 'KYRO GRAPIX Update Service'
+    }))
+
+    return
+  }
+
+  // ALLOWED ROUTES
+  if (
+    req.method !== 'POST' ||
+    !['/validate', '/update', '/export'].includes(req.url)
+  ) {
+    res.writeHead(404)
+    res.end('Not found')
+    return
+  }
+
+  // PREVENT SIMULTANEOUS OPERATIONS
+  if (updateInProgress) {
+    res.writeHead(409, {
+      'Content-Type': 'application/json'
+    })
+
+    res.end(JSON.stringify({
+      success: false,
+      message: 'Another application operation is already in progress.'
+    }))
+
+    return
+  }
+
+  updateInProgress = true
+
+  let tempFolder
+
+  try {
+
+    // ==========================================
+    // EXPORT PORTABLE SYSTEM UPDATE
+    // ==========================================
+    if (req.url === '/export') {
+      console.log('Preparing portable system update...')
+
+      const scriptPath = path.join(
+        process.cwd(),
+        'scripts',
+        'export-portable-update.ps1'
+      )
+
+      const exportResult = await runPowerShell([
+        '-NoProfile',
+        '-NonInteractive',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-File',
+        scriptPath,
+        '-ProjectRoot',
+        process.cwd()
+      ])
+
+      if (exportResult.code !== 0) {
+        throw new Error(
+          exportResult.stderr ||
+          exportResult.stdout ||
+          'Portable update package export failed.'
+        )
+      }
+
+      const zipPathMatch = exportResult.stdout.match(
+        /^ZIP_PATH:\s*(.+)$/m
+      )
+
+      if (!zipPathMatch) {
+        throw new Error(
+          'Export script did not return the generated ZIP path.'
+        )
+      }
+
+      const zipPath = zipPathMatch[1].trim()
+      const zipName = path.basename(zipPath)
+
+      if (!zipName.toLowerCase().endsWith('.zip')) {
+        throw new Error('Generated update package is not a ZIP file.')
+      }
+
+      const zipInfo = await stat(zipPath)
+
+      if (!zipInfo.isFile() || zipInfo.size === 0) {
+        throw new Error('Generated update ZIP is missing or empty.')
+      }
+
+      console.log(`Update package ready: ${zipName}`)
+      console.log(`Package size: ${zipInfo.size} bytes`)
+      console.log('Sending ZIP package to browser...')
+
+      res.writeHead(200, {
+        'Content-Type': 'application/zip',
+        'Content-Length': zipInfo.size,
+        'Content-Disposition': `attachment; filename="${zipName}"`,
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff'
+      })
+
+      // IMPORTANT:
+      // Wait until ZIP streaming finishes before releasing the lock.
+      await pipeline(
+        createReadStream(zipPath),
+        res
+      )
+
+      console.log(`Download completed: ${zipName}`)
+
+      return
+    }
+
+    // ==========================================
+    // VALIDATE AND UPDATE REQUESTS
+    // ==========================================
+
+    if (req.headers['content-type'] !== 'application/zip') {
+      res.writeHead(415, {
+        'Content-Type': 'application/json'
+      })
+
+      res.end(JSON.stringify({
+        success: false,
+        message: 'Please upload an application ZIP file.'
+      }))
+
+      return
+    }
+
+    const contentLength = Number(
+      req.headers['content-length'] || 0
+    )
+
+    if (
+      !Number.isSafeInteger(contentLength) ||
+      contentLength < 4 ||
+      contentLength > MAX_UPLOAD_SIZE
+    ) {
+      res.writeHead(413, {
+        'Content-Type': 'application/json'
+      })
+
+      res.end(JSON.stringify({
+        success: false,
+        message: 'Invalid or oversized update package.'
+      }))
+
+      return
+    }
+
+    tempFolder = await mkdtemp(
+      path.join(tmpdir(), 'kyro-update-')
+    )
+
+    const zipPath = path.join(
+      tempFolder,
+      'application-update.zip'
+    )
+
+    let uploadedBytes = 0
+
+    const sizeGuard = new Transform({
+      transform(chunk, encoding, callback) {
+        uploadedBytes += chunk.length
+
+        if (uploadedBytes > MAX_UPLOAD_SIZE) {
+          callback(new Error('Update package is too large.'))
+          return
+        }
+
+        callback(null, chunk)
+      }
+    })
+
+    await pipeline(
+      req,
+      sizeGuard,
+      createWriteStream(zipPath, { flags: 'wx' })
+    )
+
+    if (uploadedBytes !== contentLength) {
+      throw new Error(
+        'Uploaded file size does not match Content-Length.'
+      )
+    }
+
+    const scriptPath = path.join(
+      process.cwd(),
+      'scripts',
+      'restore-application.ps1'
+    )
+
+    const commonArgs = [
+      '-NoProfile',
+      '-NonInteractive',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-File',
+      scriptPath,
+      '-ZipPath',
+      zipPath
+    ]
+
+    // STEP 1: VALIDATE PACKAGE
+    console.log('Validating application update package...')
+
+    const validation = await runPowerShell([
+      ...commonArgs,
+      '-ValidateOnly'
+    ])
+
+    if (validation.code !== 0) {
+      throw new Error(
+        validation.stderr ||
+        validation.stdout ||
+        'Application backup validation failed. No files were updated.'
+      )
+    }
+
+    // VALIDATION ONLY
+    if (req.url === '/validate') {
+      res.writeHead(200, {
+        'Content-Type': 'application/json'
+      })
+
+      res.end(JSON.stringify({
+        success: true,
+        validated: true,
+        message: 'Application update package validation passed.',
+        output: validation.stdout
+      }))
+
+      console.log('Application package validation successful.')
+
+      return
+    }
+
+    // STEP 2: RESTORE AFTER VALIDATION
+    console.log('Applying application update...')
+
+    const result = await runPowerShell([
+      ...commonArgs,
+      '-ConfirmRestore'
+    ])
+
+    if (result.code !== 0) {
+      throw new Error(
+        result.stderr ||
+        result.stdout ||
+        'Application update failed.'
+      )
+    }
+
+    res.writeHead(200, {
+      'Content-Type': 'application/json'
+    })
+
+    res.end(JSON.stringify({
+      success: true,
+      message: 'Application update process completed.',
+      validationOutput: validation.stdout,
+      updateOutput: result.stdout
+    }))
+
+    console.log('Application update completed.')
+
+  } catch (error) {
+    console.error('Update service error:', error)
+
+    if (!res.headersSent && !res.destroyed) {
+      res.writeHead(500, {
+        'Content-Type': 'application/json'
+      })
+
+      res.end(JSON.stringify({
+        success: false,
+        message: error.message || 'An unexpected error occurred.'
+      }))
+    } else if (!res.destroyed) {
+      res.destroy(error)
+    }
+
+  } finally {
+    // CLEAN TEMPORARY UPLOAD FILES
+    try {
+      if (tempFolder) {
+        await rm(tempFolder, {
+          recursive: true,
+          force: true
+        })
+      }
+    } catch (cleanupError) {
+      console.error('Temporary file cleanup failed:', cleanupError)
+    }
+
+    // RELEASE OPERATION LOCK ONLY AFTER COMPLETION
+    updateInProgress = false
+  }
+})
+
+server.listen(PORT, HOST, () => {
+  console.log('')
+  console.log('KYRO GRAPIX LOCAL UPDATE SERVICE')
+  console.log(`Running at http://${HOST}:${PORT}`)
+  console.log('')
+  console.log('Waiting for application update requests...')
+})

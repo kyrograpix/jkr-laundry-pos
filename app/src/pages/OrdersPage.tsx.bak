@@ -1,0 +1,777 @@
+import { useEffect, useMemo, useState } from 'react'
+import { jsPDF } from 'jspdf'
+import {
+  db,
+  type JobOrder,
+  type OrderStatus,
+  type Product,
+} from '../database/posDatabase'
+import './OrdersPage.css'
+
+const ORDER_STATUSES: OrderStatus[] = [
+  'Pending',
+  'Layout',
+  'Wash & Fold',
+  'Ready for Pickup',
+  'Completed',
+  'Cancelled',
+]
+
+const money = (value: number) =>
+  `₱${(Number(value) || 0).toLocaleString('en-PH', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`
+
+const dateOnly = (date: Date) => {
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
+const generateOrderNumber = () => {
+  const now = new Date()
+  const y = now.getFullYear()
+  const m = String(now.getMonth() + 1).padStart(2, '0')
+  const d = String(now.getDate()).padStart(2, '0')
+  const suffix = String(now.getTime()).slice(-4)
+  return `JO-${y}${m}${d}-${suffix}`
+}
+
+function OrdersPage() {
+  const [orders, setOrders] = useState<JobOrder[]>([])
+  const [products, setProducts] = useState<Product[]>([])
+  const [search, setSearch] = useState('')
+  const [statusFilter, setStatusFilter] = useState<string>('Active')
+  const [showForm, setShowForm] = useState(false)
+  const [editingId, setEditingId] = useState<number | null>(null)
+  const [saving, setSaving] = useState(false)
+
+  // Form fields
+  const [date, setDate] = useState(dateOnly(new Date()))
+  const [orderNumber, setOrderNumber] = useState(generateOrderNumber())
+  const [customerName, setCustomerName] = useState('')
+  const [contactNumber, setContactNumber] = useState('')
+  const [selectedProductId, setSelectedProductId] = useState('')
+  const [serviceProduct, setServiceProduct] = useState('')
+  const [quantity, setQuantity] = useState('1')
+  const [unitPrice, setUnitPrice] = useState('0')
+  const [specifications, setSpecifications] = useState('')
+  const [deadline, setDeadline] = useState(() => {
+    const next = new Date()
+    next.setDate(next.getDate() + 1)
+    return dateOnly(next)
+  })
+  const [status, setStatus] = useState<OrderStatus>('Pending')
+  const [downpayment, setDownpayment] = useState('0')
+
+  async function loadData() {
+    const [orderRows, productRows] = await Promise.all([
+      db.orders.orderBy('createdAt').reverse().toArray(),
+      db.products.filter((p) => p.isActive).sortBy('name'),
+    ])
+    setOrders(orderRows)
+    setProducts(productRows)
+  }
+
+  useEffect(() => {
+    void loadData()
+  }, [])
+
+  const qtyNum = Math.max(1, Number(quantity) || 1)
+  const priceNum = Math.max(0, Number(unitPrice) || 0)
+  const totalAmount = qtyNum * priceNum
+  const dpNum = Math.max(0, Number(downpayment) || 0)
+  const remainingBalance = Math.max(0, totalAmount - dpNum)
+
+  const todayStr = dateOnly(new Date())
+
+  const summary = useMemo(() => {
+    let activeCount = 0
+    let urgentCount = 0
+    let readyCount = 0
+    let uncollected = 0
+
+    for (const o of orders) {
+      const isClosed = o.status === 'Completed' || o.status === 'Cancelled'
+      if (!isClosed) {
+        activeCount++
+        if (o.deadline && o.deadline <= todayStr) {
+          urgentCount++
+        }
+        uncollected += Math.max(0, o.balance || 0)
+      }
+      if (o.status === 'Ready for Pickup') {
+        readyCount++
+      }
+    }
+
+    return { activeCount, urgentCount, readyCount, uncollected }
+  }, [orders, todayStr])
+
+  const filteredOrders = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    return orders.filter((o) => {
+      const matchesStatus =
+        statusFilter === 'All'
+          ? true
+          : statusFilter === 'Active'
+            ? o.status !== 'Completed' && o.status !== 'Cancelled'
+            : o.status === statusFilter
+
+      const matchesQuery =
+        !q ||
+        [
+          o.orderNumber,
+          o.customerName,
+          o.contactNumber,
+          o.serviceProduct,
+          o.specifications,
+        ]
+          .join(' ')
+          .toLowerCase()
+          .includes(q)
+
+      return matchesStatus && matchesQuery
+    })
+  }, [orders, search, statusFilter])
+
+  function resetForm() {
+    setEditingId(null)
+    setDate(dateOnly(new Date()))
+    setOrderNumber(generateOrderNumber())
+    setCustomerName('')
+    setContactNumber('')
+    setSelectedProductId('')
+    setServiceProduct('')
+    setQuantity('1')
+    setUnitPrice('0')
+    setSpecifications('')
+    const next = new Date()
+    next.setDate(next.getDate() + 1)
+    setDeadline(dateOnly(next))
+    setStatus('Pending')
+    setDownpayment('0')
+  }
+
+  function openNewOrder() {
+    resetForm()
+    setShowForm(true)
+  }
+
+  function openEditOrder(order: JobOrder) {
+    setEditingId(order.id ?? null)
+    setDate(order.date)
+    setOrderNumber(order.orderNumber)
+    setCustomerName(order.customerName)
+    setContactNumber(order.contactNumber || '')
+    setSelectedProductId(order.productId ? String(order.productId) : '')
+    setServiceProduct(order.serviceProduct)
+    setQuantity(String(order.quantity || 1))
+    setUnitPrice(String(order.unitPrice || 0))
+    setSpecifications(order.specifications || '')
+    setDeadline(order.deadline)
+    setStatus(order.status)
+    setDownpayment(String(order.downpayment || 0))
+    setShowForm(true)
+  }
+
+  function handleSelectProduct(val: string) {
+    setSelectedProductId(val)
+    if (!val) return
+    const prod = products.find((p) => String(p.id) === val)
+    if (prod) {
+      setServiceProduct(prod.name)
+      setUnitPrice(String(prod.sellingPrice))
+    }
+  }
+
+  async function handleSaveOrder(e: React.FormEvent) {
+    e.preventDefault()
+    if (!orderNumber.trim() || !customerName.trim() || !serviceProduct.trim() || !deadline) {
+      alert('Pakikumpleto ang Order No., Customer Name, Service/Product Order, at Date Deadline.')
+      return
+    }
+
+    setSaving(true)
+    const now = new Date().toISOString()
+    try {
+      const payload: Omit<JobOrder, 'id'> = {
+        orderNumber: orderNumber.trim(),
+        date,
+        customerName: customerName.trim(),
+        contactNumber: contactNumber.trim(),
+        serviceProduct: serviceProduct.trim(),
+        productId: selectedProductId ? Number(selectedProductId) : undefined,
+        quantity: qtyNum,
+        unitPrice: priceNum,
+        specifications: specifications.trim(),
+        deadline,
+        status,
+        totalAmount,
+        downpayment: dpNum,
+        balance: remainingBalance,
+        createdAt: now,
+        updatedAt: now,
+      }
+
+      if (editingId !== null) {
+        const existing = await db.orders.get(editingId)
+        await db.orders.update(editingId, {
+          ...payload,
+          createdAt: existing?.createdAt ?? now,
+          convertedTransactionId: existing?.convertedTransactionId,
+        })
+      } else {
+        await db.orders.add(payload)
+      }
+
+      setShowForm(false)
+      resetForm()
+      await loadData()
+    } catch (err) {
+      console.error('Failed to save job order:', err)
+      alert('Hindi na-save ang order. Siguraduhing hindi duplicate ang Order No.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function handleQuickStatusChange(order: JobOrder, nextStatus: OrderStatus) {
+    if (order.id === undefined) return
+    await db.orders.update(order.id, {
+      status: nextStatus,
+      updatedAt: new Date().toISOString(),
+    })
+    await loadData()
+  }
+
+  async function handleDeleteOrder(order: JobOrder) {
+    if (order.id === undefined) return
+    if (!window.confirm(`I-delete ang order ${order.orderNumber} (${order.customerName})?`)) {
+      return
+    }
+    await db.orders.delete(order.id)
+    await loadData()
+  }
+
+  async function handleConvertToSale(order: JobOrder) {
+    if (order.id === undefined) return
+    if (order.convertedTransactionId !== undefined) {
+      alert('Na-convert na sa Sales History ang order na ito.')
+      return
+    }
+
+    const ok = window.confirm(
+      `I-convert ang ${order.orderNumber} (${order.customerName}) papunta sa Sales History?\n\n` +
+      `Service/Product: ${order.serviceProduct} (${order.quantity}x)\n` +
+      `Total Amount: ${money(order.totalAmount)}`
+    )
+    if (!ok) return
+
+    const now = new Date().toISOString()
+    const receiptNumber = `OR-${Date.now()}`
+
+    try {
+      await db.transaction(
+        'rw',
+        db.orders,
+        db.salesTransactions,
+        db.saleItems,
+        async () => {
+          const latest = await db.orders.get(order.id!)
+          if (!latest || latest.convertedTransactionId !== undefined) {
+            throw new Error('Na-convert na ang order na ito.')
+          }
+
+          const transactionId = await db.salesTransactions.add({
+            receiptNumber,
+            date: now,
+            customerName: latest.customerName,
+            contactNumber: latest.contactNumber || '',
+            paymentMethod: 'Cash',
+            receivedBy: 'Order Conversion',
+            subtotal: latest.totalAmount,
+            discount: 0,
+            total: latest.totalAmount,
+            amountPaid: latest.totalAmount,
+            change: 0,
+            createdAt: now,
+          })
+
+          await db.saleItems.add({
+            transactionId,
+            productId: latest.productId ?? 0,
+            productName: latest.specifications
+              ? `${latest.serviceProduct} (${latest.specifications})`
+              : latest.serviceProduct,
+            category: 'Job Order',
+            sellingPrice: latest.unitPrice,
+            quantity: latest.quantity,
+            lineTotal: latest.totalAmount,
+          })
+
+          await db.orders.update(order.id!, {
+            status: 'Completed',
+            downpayment: latest.totalAmount,
+            balance: 0,
+            convertedTransactionId: transactionId,
+            updatedAt: now,
+          })
+        },
+      )
+
+      await loadData()
+      alert(`Converted to Sale! Receipt No.: ${receiptNumber}`)
+    } catch (err) {
+      console.error('Order conversion failed:', err)
+      alert(err instanceof Error ? err.message : 'Hindi na-convert ang order.')
+    }
+  }
+
+  function printJobOrderSlip(order: JobOrder) {
+    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' })
+    const pageWidth = 210
+    const margin = 12
+    const right = pageWidth - margin
+    const green: [number, number, number] = [0, 112, 35]
+    const orange: [number, number, number] = [213, 77, 0]
+    const fmt = (v: number) =>
+      `P${(Number(v) || 0).toLocaleString('en-PH', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      })}`
+
+    doc.setFillColor(...green)
+    doc.rect(margin, 10, pageWidth - margin * 2, 18, 'F')
+    doc.setTextColor(255, 255, 255)
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(15)
+    doc.text('JKR LAUNDRY POS', pageWidth / 2, 21, { align: 'center' })
+
+    doc.setTextColor(...orange)
+    doc.setFontSize(9)
+    doc.text('Wash & Fold • Stain Treatment • DIGITAL SERVICES • Dry Cleaning', pageWidth / 2, 33, { align: 'center' })
+
+    doc.setTextColor(0, 0, 0)
+    doc.setFontSize(9)
+    doc.text('ADDRESS: P3, BRGY. MANCRUZ, DAET, CAMARINES NORTE', margin, 39)
+    doc.text('Contact No.: 0992 - 846 - 7502', margin, 44)
+
+    doc.setFillColor(225, 232, 228)
+    doc.rect(margin, 48, pageWidth - margin * 2, 6, 'F')
+    doc.setFontSize(11)
+    doc.text('JOB ORDER / CLAIM SLIP', pageWidth / 2, 52.3, { align: 'center' })
+
+    doc.setFontSize(10)
+    doc.text(`Order No.: ${order.orderNumber}`, margin, 63)
+    doc.text(`Order Date: ${order.date}`, 125, 63)
+    doc.text(`Customer Name: ${order.customerName}`, margin, 70)
+    doc.text(`Deadline: ${order.deadline}`, 125, 70)
+    doc.text(`Contact No.: ${order.contactNumber || '—'}`, margin, 77)
+    doc.text(`Status: ${order.status}`, 125, 77)
+
+    doc.setFillColor(...orange)
+    doc.rect(margin, 84, right - margin, 8, 'F')
+    doc.setTextColor(255, 255, 255)
+    doc.setFontSize(9.5)
+    doc.text('SERVICE / PRODUCT ORDER', margin + 3, 89.3)
+    doc.text('QTY', 132, 89.3)
+    doc.text('UNIT PRICE', 150, 89.3)
+    doc.text('TOTAL', right - 3, 89.3, { align: 'right' })
+
+    doc.setTextColor(0, 0, 0)
+    doc.rect(margin, 92, right - margin, 26)
+    doc.setFont('helvetica', 'bold')
+    doc.text(order.serviceProduct, margin + 3, 99)
+    doc.setFont('helvetica', 'normal')
+    doc.text(String(order.quantity), 134, 99)
+    doc.text(fmt(order.unitPrice), 150, 99)
+    doc.text(fmt(order.totalAmount), right - 3, 99, { align: 'right' })
+
+    if (order.specifications) {
+      doc.setFontSize(8.5)
+      const lines = doc.splitTextToSize(`Specs / Notes: ${order.specifications}`, 115)
+      doc.text(lines, margin + 3, 106)
+    }
+
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(10)
+    doc.text(`Total Amount: ${fmt(order.totalAmount)}`, right - 3, 128, { align: 'right' })
+    doc.text(`Downpayment Paid: ${fmt(order.downpayment)}`, right - 3, 135, { align: 'right' })
+    doc.setTextColor(190, 40, 30)
+    doc.text(`Remaining Balance: ${fmt(order.balance)}`, right - 3, 142, { align: 'right' })
+
+    doc.setTextColor(70, 70, 70)
+    doc.setFont('helvetica', 'normal')
+    doc.setFontSize(8.5)
+    doc.text('Please present this Job Order Slip upon claiming your order. Thank you!', margin, 155)
+
+    doc.save(`${order.orderNumber}_${order.customerName.replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`)
+  }
+
+  function renderDeadlineBadge(order: JobOrder) {
+    if (order.status === 'Completed' || order.status === 'Cancelled') return null
+    if (order.deadline < todayStr) {
+      return <span className="deadline-badge deadline-overdue">OVERDUE</span>
+    }
+    if (order.deadline === todayStr) {
+      return <span className="deadline-badge deadline-today">DUE TODAY</span>
+    }
+    return <span className="deadline-badge deadline-upcoming">SCHEDULED</span>
+  }
+
+  return (
+    <div className="orders-page">
+      <div className="orders-header-bar">
+        <div>
+          <h1>Order Management</h1>
+          <p>Track job orders, layout/Wash & Fold progress, deadlines, downpayments, and claim slips.</p>
+        </div>
+        <button
+          type="button"
+          className="order-btn order-btn-primary"
+          onClick={() => (showForm ? setShowForm(false) : openNewOrder())}
+        >
+          {showForm ? 'Close Order Form' : '+ New Order'}
+        </button>
+      </div>
+
+      <div className="orders-summary-grid">
+        <div className="orders-stat-card">
+          <span>Active Job Orders</span>
+          <strong>{summary.activeCount}</strong>
+        </div>
+        <div className="orders-stat-card stat-alert">
+          <span>Due Today / Overdue</span>
+          <strong>{summary.urgentCount}</strong>
+        </div>
+        <div className="orders-stat-card stat-ready">
+          <span>Ready for Pickup</span>
+          <strong>{summary.readyCount}</strong>
+        </div>
+        <div className="orders-stat-card">
+          <span>Uncollected Balance</span>
+          <strong>{money(summary.uncollected)}</strong>
+        </div>
+      </div>
+
+      {showForm && (
+        <form className="orders-form-card" onSubmit={handleSaveOrder}>
+          <strong>{editingId !== null ? `Edit Job Order (${orderNumber})` : 'New Job Order'}</strong>
+
+          <div className="orders-form-grid">
+            <div className="orders-field">
+              <label>Date *</label>
+              <input
+                type="date"
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+                required
+              />
+            </div>
+
+            <div className="orders-field">
+              <label>Order No. *</label>
+              <input
+                type="text"
+                value={orderNumber}
+                onChange={(e) => setOrderNumber(e.target.value)}
+                placeholder="JO-20261203-001"
+                required
+              />
+            </div>
+
+            <div className="orders-field">
+              <label>Date Deadline *</label>
+              <input
+                type="date"
+                value={deadline}
+                onChange={(e) => setDeadline(e.target.value)}
+                required
+              />
+            </div>
+
+            <div className="orders-field">
+              <label>Order Status</label>
+              <select
+                value={status}
+                onChange={(e) => setStatus(e.target.value as OrderStatus)}
+              >
+                {ORDER_STATUSES.map((st) => (
+                  <option key={st} value={st}>
+                    {st}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="orders-field">
+              <label>Customer Name *</label>
+              <input
+                type="text"
+                value={customerName}
+                onChange={(e) => setCustomerName(e.target.value)}
+                placeholder="Customer / Organization Name"
+                required
+              />
+            </div>
+
+            <div className="orders-field">
+              <label>Contact Number</label>
+              <input
+                type="text"
+                value={contactNumber}
+                onChange={(e) => setContactNumber(e.target.value)}
+                placeholder="09XX-XXX-XXXX"
+              />
+            </div>
+
+            <div className="orders-field">
+              <label>Quick Select Product / Service</label>
+              <select
+                value={selectedProductId}
+                onChange={(e) => handleSelectProduct(e.target.value)}
+              >
+                <option value="">-- Custom / Manual Entry --</option>
+                {products.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} ({money(p.sellingPrice)})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="orders-field">
+              <label>Service / Product Order *</label>
+              <input
+                type="text"
+                value={serviceProduct}
+                onChange={(e) => setServiceProduct(e.target.value)}
+                placeholder="e.g. Comforter / Blanket Wash & Fold 3x4 ft, Mug, Bedding / Duvet Calendar"
+                required
+              />
+            </div>
+
+            <div className="orders-field">
+              <label>Quantity</label>
+              <input
+                type="number"
+                min="1"
+                value={quantity}
+                onChange={(e) => setQuantity(e.target.value)}
+              />
+            </div>
+
+            <div className="orders-field">
+              <label>Unit Price (₱)</label>
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                value={unitPrice}
+                onChange={(e) => setUnitPrice(e.target.value)}
+              />
+            </div>
+
+            <div className="orders-field">
+              <label>Downpayment / Paid (₱)</label>
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                value={downpayment}
+                onChange={(e) => setDownpayment(e.target.value)}
+              />
+            </div>
+
+            <div className="orders-field">
+              <label>Total / Remaining Balance</label>
+              <input
+                type="text"
+                readOnly
+                value={`Total: ${money(totalAmount)} | Bal: ${money(remainingBalance)}`}
+              />
+            </div>
+
+            <div className="orders-field full-span">
+              <label>Specifications / Layout Notes</label>
+              <input
+                type="text"
+                value={specifications}
+                onChange={(e) => setSpecifications(e.target.value)}
+                placeholder="Size, finish, eyelets, theme, text details, or rush instructions..."
+              />
+            </div>
+          </div>
+
+          <div className="orders-form-footer">
+            <button
+              type="button"
+              className="order-btn order-btn-secondary"
+              onClick={() => {
+                setShowForm(false)
+                resetForm()
+              }}
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="order-btn order-btn-primary"
+              disabled={saving}
+            >
+              {saving ? 'Saving...' : editingId !== null ? 'Update Order' : 'Save Job Order'}
+            </button>
+          </div>
+        </form>
+      )}
+
+      <div className="orders-panel">
+        <div className="orders-toolbar">
+          <input
+            type="text"
+            className="orders-search-input"
+            placeholder="Search Order No., Customer Name, Service/Product, or Specs..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+
+          <select
+            className="orders-filter-select"
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+          >
+            <option value="Active">Active Orders (Ongoing)</option>
+            <option value="All">All Orders</option>
+            {ORDER_STATUSES.map((st) => (
+              <option key={st} value={st}>
+                {st}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="orders-table-wrap">
+          <table className="orders-table">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Order No.</th>
+                <th>Customer Name</th>
+                <th>Service / Product Order</th>
+                <th>Date Deadline</th>
+                <th>Payment & Balance</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredOrders.length === 0 ? (
+                <tr>
+                  <td colSpan={8} style={{ textAlign: 'center', padding: '24px', color: '#64766c' }}>
+                    Walang nahanap na job order sa filter na ito. I-click ang <strong>+ New Order</strong> para magdagdag.
+                  </td>
+                </tr>
+              ) : (
+                filteredOrders.map((order) => (
+                  <tr key={order.id}>
+                    <td style={{ whiteSpace: 'nowrap' }}>{order.date}</td>
+                    <td>
+                      <span className="order-no-badge">{order.orderNumber}</span>
+                    </td>
+                    <td>
+                      <span className="order-customer-name">{order.customerName}</span>
+                      {order.contactNumber && (
+                        <span className="order-subtext">{order.contactNumber}</span>
+                      )}
+                    </td>
+                    <td>
+                      <strong>{order.serviceProduct}</strong>{' '}
+                      <span className="order-subtext" style={{ display: 'inline' }}>
+                        ({order.quantity}x @ {money(order.unitPrice)})
+                      </span>
+                      {order.specifications && (
+                        <span className="order-specs-text">{order.specifications}</span>
+                      )}
+                    </td>
+                    <td style={{ whiteSpace: 'nowrap' }}>
+                      <strong>{order.deadline}</strong>
+                      <br />
+                      {renderDeadlineBadge(order)}
+                    </td>
+                    <td>
+                      <div className="order-payment-box">
+                        <div>Total: {money(order.totalAmount)}</div>
+                        <div>DP/Paid: {money(order.downpayment)}</div>
+                        <div className={order.balance > 0 ? 'order-balance-due' : 'order-balance-paid'}>
+                          Bal: {money(order.balance)}
+                        </div>
+                      </div>
+                    </td>
+                    <td>
+                      <select
+                        className="orders-inline-select"
+                        value={order.status}
+                        onChange={(e) =>
+                          void handleQuickStatusChange(order, e.target.value as OrderStatus)
+                        }
+                      >
+                        {ORDER_STATUSES.map((st) => (
+                          <option key={st} value={st}>
+                            {st}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td>
+                      <div className="orders-actions-cell">
+                        <button
+                          type="button"
+                          className="order-btn order-btn-secondary"
+                          onClick={() => printJobOrderSlip(order)}
+                        >
+                          Print Slip
+                        </button>
+                        <button
+                          type="button"
+                          className="order-btn order-btn-secondary"
+                          onClick={() => openEditOrder(order)}
+                        >
+                          Edit
+                        </button>
+                        {order.convertedTransactionId !== undefined ? (
+                          <button type="button" className="order-btn order-btn-sold" disabled>
+                            Sold
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="order-btn order-btn-convert"
+                            onClick={() => void handleConvertToSale(order)}
+                          >
+                            Convert to Sale
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="order-btn order-btn-danger"
+                          onClick={() => void handleDeleteOrder(order)}
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+export default OrdersPage

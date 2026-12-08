@@ -1,0 +1,924 @@
+import { getActiveBrandingSync } from '../utils/brandingTheme'
+import { verifyAdminPin } from '../utils/adminPin'
+import { useEffect, useMemo, useState } from 'react'
+import {
+  db,
+  type SalesTransaction,
+  type SaleItem,
+  type SalesVoidAudit,
+} from '../database/posDatabase'
+import { jsPDF } from 'jspdf'
+
+const money = (value: number | undefined | null) =>
+  `₱${(Number(value) || 0).toLocaleString('en-PH', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`
+
+const formatDate = (value: string) => {
+  const date = new Date(value)
+
+  if (Number.isNaN(date.getTime())) return value
+
+  return date.toLocaleString('en-PH', {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
+
+
+function SalesHistoryPage() {
+  const [transactions, setTransactions] = useState<SalesTransaction[]>([])
+  const [search, setSearch] = useState('')
+  const [selectedTransaction, setSelectedTransaction] =
+    useState<SalesTransaction | null>(null)
+  const [selectedItems, setSelectedItems] = useState<SaleItem[]>([])
+  const [loading, setLoading] = useState(true)
+  const [voidAudits, setVoidAudits] = useState<SalesVoidAudit[]>([])
+const [showVoidAudits, setShowVoidAudits] = useState(false)
+
+const [voidTarget, setVoidTarget] = useState<SalesTransaction | null>(null)
+const [voidPin, setVoidPin] = useState('')
+const [voidReason, setVoidReason] = useState('')
+const [voidSaving, setVoidSaving] = useState(false)
+
+  async function loadTransactions() {
+    setLoading(true)
+
+    try {
+      const records = await db.salesTransactions
+        .orderBy('date')
+        .reverse()
+        .toArray()
+
+      setTransactions(records.filter((record) => !record.isVoided))
+
+const audits = await db.salesVoidAudits
+  .orderBy('voidedAt')
+  .reverse()
+  .toArray()
+
+setVoidAudits(audits)
+    } catch (error) {
+      console.error('Unable to load sales history:', error)
+      alert('Unable to load Sales History.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    void loadTransactions()
+  }, [])
+
+  const filteredTransactions = useMemo(() => {
+    const keyword = search.trim().toLowerCase()
+
+    if (!keyword) return transactions
+
+    return transactions.filter((transaction) =>
+      [
+        transaction.receiptNumber,
+        transaction.customerName,
+        transaction.contactNumber,
+        transaction.paymentMethod,
+        transaction.receivedBy,
+        transaction.date,
+      ]
+        .join(' ')
+        .toLowerCase()
+        .includes(keyword)
+    )
+  }, [transactions, search])
+
+  const totalSales = transactions.reduce(
+    (sum, transaction) => sum + (Number(transaction.total) || 0),
+    0
+  )
+
+  const totalTransactions = transactions.length
+
+  async function viewTransaction(transaction: SalesTransaction) {
+    if (transaction.id === undefined) return
+
+    try {
+      const items = await db.saleItems
+        .where('transactionId')
+        .equals(transaction.id)
+        .toArray()
+
+      setSelectedTransaction(transaction)
+      setSelectedItems(items)
+    } catch (error) {
+      console.error('Unable to load transaction items:', error)
+      alert('Unable to load transaction details.')
+    }
+  }
+
+  function closeDetails() {
+    setSelectedTransaction(null)
+    setSelectedItems([])
+  }
+  function openVoidModal(transaction: SalesTransaction) {
+  setVoidTarget(transaction)
+  setVoidPin('')
+  setVoidReason('')
+}
+
+function closeVoidModal() {
+  if (voidSaving) return
+
+  setVoidTarget(null)
+  setVoidPin('')
+  setVoidReason('')
+}
+
+async function confirmVoidTransaction() {
+  if (!voidTarget?.id) return
+
+  if (!voidReason.trim()) {
+    alert('Please enter the reason for voiding this transaction.')
+    return
+  }
+
+  if (!voidPin.trim()) {
+    alert('Admin PIN is required.')
+    return
+  }
+
+  setVoidSaving(true)
+
+  try {
+    const validPin = await verifyAdminPin(voidPin)
+
+    if (!validPin) {
+      alert('Incorrect Admin PIN. Transaction was not voided.')
+      return
+    }
+
+    const voidedAt = new Date().toISOString()
+
+    await db.transaction(
+      'rw',
+      db.salesTransactions,
+      db.salesVoidAudits,
+      db.saleItems,
+      db.products,
+      db.inventoryItems,
+      async () => {
+        const latest = await db.salesTransactions.get(voidTarget.id!)
+
+        if (!latest) {
+          throw new Error('Transaction no longer exists.')
+        }
+
+        if (latest.isVoided) {
+          throw new Error('This transaction has already been voided.')
+        }
+
+        await db.salesTransactions.update(voidTarget.id!, {
+          isVoided: true,
+          voidedAt,
+          voidReason: voidReason.trim(),
+          voidedBy: 'Admin (PIN verified)',
+        })
+
+        const soldItems = await db.saleItems
+            .where('transactionId')
+            .equals(latest.id!)
+            .toArray()
+
+          for (const soldItem of soldItems) {
+            const productRecord = await db.products.get(soldItem.productId)
+            if (productRecord?.stockTracking && productRecord.inventoryItemId) {
+              const invRecord = await db.inventoryItems.get(productRecord.inventoryItemId)
+              if (invRecord?.id) {
+                const restoreAmount = soldItem.quantity * (productRecord.inventoryDeductionQty || 1)
+                const nextStock = Number((invRecord.currentStock + restoreAmount).toFixed(4))
+                await db.inventoryItems.update(invRecord.id, {
+                  currentStock: nextStock,
+                  updatedAt: voidedAt,
+                })
+              }
+            }
+          }
+
+          await db.salesVoidAudits.add({
+          transactionId: latest.id!,
+          receiptNumber: latest.receiptNumber,
+          customerName: latest.customerName,
+          total: latest.total,
+          transactionDate: latest.date,
+          voidedAt,
+          reason: voidReason.trim(),
+          authorizedBy: 'Admin (PIN verified)',
+        })
+      }
+    )
+
+    setVoidTarget(null)
+    setVoidPin('')
+    setVoidReason('')
+
+    await loadTransactions()
+
+    alert('Transaction successfully voided. Audit record has been saved.')
+  } catch (error) {
+    console.error('Unable to void transaction:', error)
+    alert(
+      error instanceof Error
+        ? error.message
+        : 'Unable to void transaction.'
+    )
+  } finally {
+    setVoidSaving(false)
+  }
+}
+async function generateReceipt(transaction: SalesTransaction) {
+  if (transaction.id === undefined) return
+
+  try {
+    const items = await db.saleItems
+      .where('transactionId')
+      .equals(transaction.id)
+      .toArray()
+
+    const doc = new jsPDF({
+      orientation: 'portrait',
+      unit: 'mm',
+      format: 'a5',
+    })
+
+    const pageWidth = 148
+    const margin = 8
+    const right = pageWidth - margin
+    const getReceiptThemeRgb = (): [number, number, number] => {
+      try {
+        const raw = getComputedStyle(document.documentElement).getPropertyValue('--jkr-primary').trim()
+        const match = /^#?([0-9a-fA-F]{6})$/.exec(raw)
+        if (match) {
+          const hex = match[1]
+          return [
+            parseInt(hex.slice(0, 2), 16),
+            parseInt(hex.slice(2, 4), 16),
+            parseInt(hex.slice(4, 6), 16),
+          ]
+        }
+      } catch {
+        // fallback
+      }
+      return [0, 112, 35]
+    }
+
+    const shadeReceiptRgb = ([r, g, b]: [number, number, number], factor: number): [number, number, number] => [
+      Math.max(0, Math.min(255, Math.round(r * factor))),
+      Math.max(0, Math.min(255, Math.round(g * factor))),
+      Math.max(0, Math.min(255, Math.round(b * factor))),
+    ]
+    const sBrand = getActiveBrandingSync()
+    const rPrimary = getReceiptThemeRgb()
+    const green: [number, number, number] = rPrimary
+    const orange: [number, number, number] = shadeReceiptRgb(rPrimary, 0.88)
+    const blue: [number, number, number] = shadeReceiptRgb(rPrimary, 0.72)
+    const gray: [number, number, number] = [220, 220, 220]
+
+    const formatMoney = (value: number) =>
+      `P${(Number(value) || 0).toLocaleString('en-PH', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      })}`
+// BUSINESS HEADER
+    doc.setFillColor(...green)
+    doc.rect(margin, 8, pageWidth - margin * 2, 13, 'F')
+
+    doc.setTextColor(255, 255, 255)
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(13)
+    doc.text(
+      (sBrand.businessName || 'JKR LAUNDRY POS').toUpperCase(),
+      pageWidth / 2,
+      16,
+      { align: 'center' }
+    )
+
+    doc.setTextColor(...orange)
+    doc.setFontSize(8)
+    doc.text(
+      (sBrand.businessTagline || 'Wash & Fold • Stain Treatment • DIGITAL SERVICES • Dry Cleaning').toUpperCase(),
+      pageWidth / 2,
+      24,
+      { align: 'center' }
+    )
+
+    // BUSINESS INFORMATION
+    doc.setTextColor(0, 0, 0)
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(8)
+
+    doc.text(
+      `ADDRESS: ${(sBrand.businessAddress || 'P3, BRGY. MANCRUZ, DAET, CAMARINES NORTE').toUpperCase()}`,
+      margin,
+      29
+    )
+    doc.text(`Contact No.: ${sBrand.businessContact || '0992 - 846 - 7502'}`, margin, 33)
+    doc.setFillColor(...gray)
+    doc.rect(margin, 35, pageWidth - margin * 2, 5, 'F')
+
+    // RECEIPT TITLE
+    doc.setTextColor(...blue)
+    doc.setFontSize(12)
+    doc.text('SALES RECEIPT', margin + 1, 46)
+
+    // TRANSACTION INFORMATION
+    doc.setTextColor(0, 0, 0)
+    doc.setFontSize(8)
+
+    const leftLabel = margin + 1
+    const leftLineStart = 38
+    const rightLabel = 82
+    const rightLineStart = 112
+
+    const drawField = (
+      label: string,
+      value: string,
+      x: number,
+      lineStart: number,
+      y: number,
+      lineEnd: number
+    ) => {
+      doc.setFont('helvetica', 'bold')
+      doc.text(label, x, y)
+
+      doc.setFont('helvetica', 'normal')
+      doc.text(value, lineStart, y, {
+        maxWidth: lineEnd - lineStart,
+      })
+
+      doc.setDrawColor(0, 0, 0)
+      doc.line(lineStart, y + 1, lineEnd, y + 1)
+    }
+
+    drawField(
+      'Receipt No.:',
+      transaction.receiptNumber,
+      leftLabel,
+      leftLineStart,
+      51,
+      73
+    )
+
+    drawField(
+      'Transaction Date:',
+      new Date(transaction.date).toLocaleDateString('en-PH'),
+      rightLabel,
+      rightLineStart,
+      51,
+      right
+    )
+
+    drawField(
+      'Customer Name:',
+      transaction.customerName,
+      leftLabel,
+      leftLineStart,
+      55,
+      73
+    )
+
+    drawField(
+      'Contact Number:',
+      transaction.contactNumber || '',
+      rightLabel,
+      rightLineStart,
+      55,
+      right
+    )
+
+    // ITEMS TABLE
+    const tableTop = 59
+    const descriptionEnd = 85
+    const qtyEnd = 101
+    const priceEnd = 124
+
+    const rowHeight = 5.5
+    const minimumRows = 12
+    const rowCount = Math.max(items.length, minimumRows)
+    const tableBottom = tableTop + 6 + rowCount * rowHeight
+
+    // TABLE HEADER
+    doc.setFillColor(...orange)
+    doc.rect(margin, tableTop, pageWidth - margin * 2, 6, 'F')
+
+    doc.setTextColor(255, 255, 255)
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(7)
+
+    doc.text('DESCRIPTION', margin + 1, tableTop + 4)
+    doc.text('QTY', descriptionEnd + 8, tableTop + 4)
+    doc.text('UNIT PRICE', qtyEnd + 2, tableTop + 4)
+    doc.text('AMOUNT', right - 1, tableTop + 4, {
+      align: 'right',
+    })
+
+    // TABLE GRID
+    doc.setDrawColor(0, 0, 0)
+    doc.setLineWidth(0.15)
+
+    const tableX = [
+      margin,
+      descriptionEnd,
+      qtyEnd,
+      priceEnd,
+      right,
+    ]
+
+    for (let i = 0; i <= rowCount; i++) {
+      const y = tableTop + 6 + i * rowHeight
+      doc.line(margin, y, right, y)
+    }
+
+    tableX.forEach((x) => {
+      doc.line(x, tableTop, x, tableBottom)
+    })
+
+    // ITEM DETAILS
+    doc.setTextColor(0, 0, 0)
+    doc.setFont('helvetica', 'normal')
+    doc.setFontSize(7)
+
+    items.forEach((item, index) => {
+      const y = tableTop + 6 + index * rowHeight + 3.6
+
+      doc.text(item.productName.substring(0, 35), margin + 1, y)
+
+      doc.text(
+        String(item.quantity),
+        (descriptionEnd + qtyEnd) / 2,
+        y,
+        { align: 'center' }
+      )
+
+      doc.text(
+        formatMoney(item.sellingPrice),
+        priceEnd - 2,
+        y,
+        { align: 'right' }
+      )
+
+      doc.text(
+        formatMoney(item.lineTotal),
+        right - 1,
+        y,
+        { align: 'right' }
+      )
+    })
+
+    // PAYMENT SUMMARY
+    const summaryTop = tableBottom + 1
+    const summaryLabelX = descriptionEnd + 1
+    const summaryValueX = right - 1
+
+    const summaryRow = (label: string, value: number, y: number) => {
+      doc.setTextColor(0, 0, 0)
+      doc.setFont('helvetica', 'bold')
+      doc.setFontSize(8)
+      doc.text(label, summaryLabelX, y)
+
+      doc.setFont('helvetica', 'normal')
+      doc.text(formatMoney(value), summaryValueX, y, {
+        align: 'right',
+      })
+    }
+
+    summaryRow('SUBTOTAL', transaction.subtotal, summaryTop + 4)
+    summaryRow('DISCOUNT', transaction.discount, summaryTop + 9)
+
+    doc.setFillColor(...orange)
+    doc.rect(
+      descriptionEnd,
+      summaryTop + 11,
+      right - descriptionEnd,
+      6,
+      'F'
+    )
+
+    doc.setTextColor(255, 255, 255)
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(8)
+
+    doc.text('TOTAL', summaryLabelX, summaryTop + 15)
+    doc.text(
+      formatMoney(transaction.total),
+      summaryValueX,
+      summaryTop + 15,
+      { align: 'right' }
+    )
+
+    summaryRow('AMOUNT PAID', transaction.amountPaid, summaryTop + 21)
+    summaryRow('CHANGE', transaction.change, summaryTop + 26)
+
+    // PAYMENT METHOD AND RECEIVED BY
+    const infoTop = summaryTop + 29
+
+    doc.setDrawColor(0, 0, 0)
+    doc.line(margin, infoTop, right, infoTop)
+
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(8)
+    doc.setTextColor(0, 0, 0)
+
+    doc.text('Payment Method:', margin + 1, infoTop + 5)
+    doc.setFont('helvetica', 'normal')
+    doc.text(transaction.paymentMethod, 36, infoTop + 5)
+
+    doc.line(margin, infoTop + 7, right, infoTop + 7)
+
+    doc.setFont('helvetica', 'bold')
+    doc.text('Received By:', margin + 1, infoTop + 12)
+
+    doc.setFont('helvetica', 'normal')
+    doc.text(transaction.receivedBy, 36, infoTop + 12)
+
+    doc.line(margin, infoTop + 14, right, infoTop + 14)
+
+    // FOOTER
+    doc.setFillColor(...gray)
+    doc.rect(margin, infoTop + 15, pageWidth - margin * 2, 5, 'F')
+
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(8)
+    doc.setTextColor(0, 0, 0)
+
+    doc.text(
+      'THANK YOU FOR YOUR PURCHASE!',
+      margin + 1,
+      infoTop + 26
+    )
+
+    // AUTOMATIC PDF DOWNLOAD
+    const safeReceiptNumber = transaction.receiptNumber.replace(
+      /[^a-zA-Z0-9-_]/g,
+      '_'
+    )
+
+    doc.save(`${safeReceiptNumber}.pdf`)
+
+  } catch (error) {
+    console.error('Receipt generation error:', error)
+    alert('Unable to generate receipt PDF. Please try again.')
+  }
+}
+
+  return (
+    <div className="sales-history-page">
+      <div className="page-heading">
+        <div>
+          <h1>SALES HISTORY</h1>
+          <p>View completed transactions and generate receipts</p>
+        </div>
+
+        <button
+          type="button"
+          className="history-refresh-button"
+          onClick={() => void loadTransactions()}
+        >
+          ↻ Refresh
+        </button>
+      </div>
+
+      <div className="history-summary-grid">
+        <div className="history-summary-card">
+          <span>Total Transactions</span>
+          <strong>{totalTransactions.toLocaleString('en-PH')}</strong>
+          <small>Completed sales</small>
+        </div>
+
+        <div className="history-summary-card">
+          <span>Total Sales</span>
+          <strong>{money(totalSales)}</strong>
+          <small>All recorded transactions</small>
+        </div>
+      </div>
+
+      <section className="history-panel">
+        <div className="history-toolbar">
+          <div>
+            <h3>Transaction Records</h3>
+            <p>Search by receipt number, customer, or payment method</p>
+          </div>
+<button
+  type="button"
+  className="history-audit-toggle"
+  onClick={() => setShowVoidAudits((current) => !current)}
+>
+  {showVoidAudits
+    ? 'HIDE VOID AUDIT HISTORY'
+    : 'VIEW VOID AUDIT HISTORY'}
+</button>
+
+{showVoidAudits && (
+  <div className="history-audit-panel">
+    <h3>VOIDED TRANSACTION AUDIT</h3>
+
+    {voidAudits.length === 0 ? (
+      <p>No voided transactions recorded.</p>
+    ) : (
+      <div className="history-table-wrap">
+        <table className="history-table">
+          <thead>
+            <tr>
+              <th>Receipt No.</th>
+              <th>Customer</th>
+              <th>Amount</th>
+              <th>Original Date</th>
+              <th>Voided At</th>
+              <th>Reason</th>
+              <th>Authorized By</th>
+            </tr>
+          </thead>
+          <tbody>
+            {voidAudits.map((audit) => (
+              <tr key={audit.id}>
+                <td>{audit.receiptNumber}</td>
+                <td>{audit.customerName}</td>
+                <td>{money(audit.total)}</td>
+                <td>{formatDate(audit.transactionDate)}</td>
+                <td>{formatDate(audit.voidedAt)}</td>
+                <td>{audit.reason}</td>
+                <td>{audit.authorizedBy}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    )}
+  </div>
+)}
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search transactions..."
+          />
+        </div>
+
+        {loading ? (
+          <div className="history-empty">
+            Loading transactions...
+          </div>
+        ) : filteredTransactions.length === 0 ? (
+          <div className="history-empty">
+            <strong>No transactions found</strong>
+            <p>
+              {search
+                ? 'Try another search keyword.'
+                : 'Completed sales will appear here.'}
+            </p>
+          </div>
+        ) : (
+          <div className="history-table-wrap">
+            <table className="history-table">
+              <thead>
+                <tr>
+                  <th>Receipt No.</th>
+                  <th>Date</th>
+                  <th>Customer</th>
+                  <th>Payment</th>
+                  <th>Total</th>
+                  <th>Amount Paid</th>
+                  <th>Change</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+
+              <tbody>
+                {filteredTransactions.map((transaction) => (
+                  <tr key={transaction.id}>
+                    <td>
+                      <strong>{transaction.receiptNumber}</strong>
+                    </td>
+                    <td>{formatDate(transaction.date)}</td>
+                    <td>{transaction.customerName}</td>
+                    <td>{transaction.paymentMethod}</td>
+                    <td>{money(transaction.total)}</td>
+                    <td>{money(transaction.amountPaid)}</td>
+                    <td>{money(transaction.change)}</td>
+                    <td>
+                      <div className="history-actions">
+                        <button
+                          type="button"
+                          className="history-view-button"
+                          onClick={() => void viewTransaction(transaction)}
+                        >
+                          View
+                        </button>
+                        <button
+                          type="button"
+                          className="history-pdf-button"
+                          onClick={() => void generateReceipt(transaction)}
+                        >
+                          Receipt PDF
+                        </button>
+                        <button
+                          type="button"
+                          className="history-void-button"
+                          onClick={() => openVoidModal(transaction)}
+                        >
+                          VOID
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {selectedTransaction && (
+        <div className="history-modal-backdrop" onClick={closeDetails}>
+          <section
+            className="history-details-modal"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="history-modal-heading">
+              <div>
+                <h3>Transaction Details</h3>
+                <p>{selectedTransaction.receiptNumber}</p>
+              </div>
+              <button type="button" onClick={closeDetails}>
+                ✕
+              </button>
+            </div>
+
+            <div className="history-detail-info">
+              <p>
+                <span>Customer</span>
+                <strong>{selectedTransaction.customerName}</strong>
+              </p>
+              <p>
+                <span>Date</span>
+                <strong>{formatDate(selectedTransaction.date)}</strong>
+              </p>
+              <p>
+                <span>Contact</span>
+                <strong>{selectedTransaction.contactNumber || 'N/A'}</strong>
+              </p>
+              <p>
+                <span>Payment Method</span>
+                <strong>{selectedTransaction.paymentMethod}</strong>
+              </p>
+              <p>
+                <span>Received By</span>
+                <strong>{selectedTransaction.receivedBy}</strong>
+              </p>
+            </div>
+
+            <h4>Purchased Items</h4>
+
+            <div className="history-detail-items">
+              {selectedItems.map((item) => (
+                <div className="history-detail-item" key={item.id}>
+                  <div>
+                    <strong>{item.productName}</strong>
+                    <small>
+                      {item.quantity} × {money(item.sellingPrice)}
+                    </small>
+                  </div>
+                  <strong>{money(item.lineTotal)}</strong>
+                </div>
+              ))}
+
+              {selectedItems.length === 0 && (
+                <p>No item details found.</p>
+              )}
+            </div>
+
+            <div className="history-detail-totals">
+              <p>
+                <span>Subtotal</span>
+                <strong>{money(selectedTransaction.subtotal)}</strong>
+              </p>
+              <p>
+                <span>Discount</span>
+                <strong>{money(selectedTransaction.discount)}</strong>
+              </p>
+              <p>
+                <span>Total</span>
+                <strong>{money(selectedTransaction.total)}</strong>
+              </p>
+              <p>
+                <span>Amount Paid</span>
+                <strong>{money(selectedTransaction.amountPaid)}</strong>
+              </p>
+              <p>
+                <span>Change</span>
+                <strong>{money(selectedTransaction.change)}</strong>
+              </p>
+            </div>
+
+            <button
+              type="button"
+              className="history-modal-pdf-button"
+              onClick={() => void generateReceipt(selectedTransaction)}
+            >
+              Generate Receipt PDF
+            </button>
+                    </section>
+        </div>
+      )}
+
+      {voidTarget && (
+        <div
+          className="history-modal-backdrop"
+          onClick={closeVoidModal}
+        >
+          <section
+            className="history-details-modal"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="history-modal-heading">
+              <div>
+                <h3>VOID TRANSACTION</h3>
+                <p>{voidTarget.receiptNumber}</p>
+              </div>
+
+              <button
+                type="button"
+                onClick={closeVoidModal}
+                disabled={voidSaving}
+              >
+                ✕
+              </button>
+            </div>
+
+            <p>
+              Customer: <strong>{voidTarget.customerName}</strong>
+            </p>
+
+            <p>
+              Transaction Total:{' '}
+              <strong>{money(voidTarget.total)}</strong>
+            </p>
+
+            <label className="history-void-field">
+              Reason for Voiding *
+              <textarea
+                rows={3}
+                value={voidReason}
+                onChange={(event) => setVoidReason(event.target.value)}
+                placeholder="Enter the reason for voiding..."
+              />
+            </label>
+
+            <label className="history-void-field">
+              Admin PIN *
+              <input
+                type="password"
+                inputMode="numeric"
+                maxLength={8}
+                value={voidPin}
+                onChange={(event) =>
+                  setVoidPin(event.target.value.replace(/\D/g, ''))
+                }
+                placeholder="Enter Admin PIN"
+              />
+            </label>
+
+            <p className="history-void-warning">
+              This transaction will be hidden from normal Sales History.
+              Its original data will be retained in the void audit.
+            </p>
+
+            <div className="history-actions">
+              <button
+                type="button"
+                onClick={closeVoidModal}
+                disabled={voidSaving}
+              >
+                CANCEL
+              </button>
+
+              <button
+                type="button"
+                className="history-void-button"
+                onClick={() => void confirmVoidTransaction()}
+                disabled={voidSaving}
+              >
+                {voidSaving ? 'PROCESSING...' : 'CONFIRM VOID'}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+
+    </div>
+  )
+}
+
+export default SalesHistoryPage
+
