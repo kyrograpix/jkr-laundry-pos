@@ -143,8 +143,16 @@ export function BackupRestorePage() {
       setReleaseData(info)
       setLatestReleaseText(info.versionLabel.toUpperCase())
 
-      // 1. Android Native 1-Click OTA via CapacitorUpdater
+      // 1. Android Native: Open latest APK release page directly
       if (Capacitor.isNativePlatform()) {
+        const targetUrl = info.releasePageUrl || 'https://github.com/kyrograpix/jkr-laundry-pos/releases/latest'
+        window.open(targetUrl, '_blank')
+        setIsError(false)
+        setStatusBanner('Opened latest GitHub release page to download and install the latest APK.')
+        return
+      }
+
+      if (false && Capacitor.isNativePlatform()) {
         setStatusBanner(`Downloading & installing v${info.versionLabel} on Android...`)
         try {
           const bundle = await CapacitorUpdater.download({
@@ -441,7 +449,7 @@ export function BackupRestorePage() {
               opacity: checking || installing ? 0.75 : 1,
             }}
           >
-            {installing ? '↓ INSTALLING OTA...' : '↓ DOWNLOAD & INSTALL OTA'}
+            {Capacitor.isNativePlatform() ? 'DOWNLOAD LATEST APK' : installing ? '↓ INSTALLING OTA...' : '↓ DOWNLOAD & INSTALL OTA'}
           </button>
         </div>
 
