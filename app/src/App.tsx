@@ -17,6 +17,7 @@ import ActivationPage from './pages/ActivationPage'
 import SettingsPage from './pages/SettingsPage'
 import AboutSystemPage from './pages/AboutSystemPage'
 import SyncCenterPage from './pages/SyncCenterPage'
+import { getDeviceMode, subscribeSyncStatus, type DeviceMode } from './services/cloudSyncService'
 import {
   DEFAULT_BRANDING,
   loadCustomBranding,
@@ -98,6 +99,11 @@ function App() {
   }
 
   const [activePage, setActivePage] = useState('dashboard')
+  const [deviceMode, setDeviceMode] = useState<DeviceMode>(() => getDeviceMode())
+  useEffect(() => { return subscribeSyncStatus((st) => setDeviceMode(st.deviceMode)) }, [])
+  const isPhoneMonitor = deviceMode === 'phone_monitor'
+  const allowedMonitorPages = ['dashboard', 'sales-history', 'history', 'sync', 'sync-center']
+  const effectivePage = isPhoneMonitor && !allowedMonitorPages.includes(activePage) ? 'dashboard' : activePage
 
   if (checkingLicense) {
     return (
@@ -151,7 +157,7 @@ function App() {
   return (
     <div className="app-container">
       <Sidebar
-        activePage={activePage}
+        activePage={effectivePage}
         onNavigate={setActivePage}
         businessLogoUrl={branding.businessLogoUrl}
         businessName={branding.businessName}
@@ -167,7 +173,7 @@ function App() {
           <div className="header-right">
             <div className="offline-badge">
               <span className="status-dot" />
-              {activation?.isActivated
+              {isPhoneMonitor ? 'PHONE MONITOR (VIEW ONLY)' : activation?.isActivated
                 ? 'LIFETIME LICENSED'
                 : `TRIAL (${activation?.trialDaysLeft ?? 0}D LEFT)`}
             </div>
@@ -193,21 +199,21 @@ function App() {
         </header>
 
         <section className="dashboard-content">
-          {activePage === 'dashboard' && <DashboardPage />}
-          {activePage === 'products' && <ProductsPage />}
-          {activePage === 'sales' && <NewSalePage />}
-          {(activePage === 'sales-history' || activePage === 'history') && <SalesHistoryPage />}
-          {activePage === 'profit-counter' && <ProfitCounterPage />}
-          {activePage === 'profit-logs' && <ProfitLogsPage />}
-          {activePage === 'Quotation' && <QuotationPage />}
-          {activePage === 'inventory' && <InventoryPage />}
-          {activePage === 'orders' && <OrdersPage />}
-          {activePage === 'expenses' && <ExpensesPage />}
-          {activePage === 'reports' && <ReportsPage />}
-          {(activePage === 'backup' || activePage === 'backup-restore') && <BackupRestorePage />}
-          {activePage === 'settings' && <SettingsPage />}
-          {activePage === 'about' && <AboutSystemPage />}
-          {(activePage === 'sync' || activePage === 'sync-center') && <SyncCenterPage />}
+          {effectivePage === 'dashboard' && <DashboardPage />}
+          {effectivePage === 'products' && <ProductsPage />}
+          {effectivePage === 'sales' && <NewSalePage />}
+          {(effectivePage === 'sales-history' || activePage === 'history') && <SalesHistoryPage />}
+          {effectivePage === 'profit-counter' && <ProfitCounterPage />}
+          {effectivePage === 'profit-logs' && <ProfitLogsPage />}
+          {effectivePage === 'Quotation' && <QuotationPage />}
+          {effectivePage === 'inventory' && <InventoryPage />}
+          {effectivePage === 'orders' && <OrdersPage />}
+          {effectivePage === 'expenses' && <ExpensesPage />}
+          {effectivePage === 'reports' && <ReportsPage />}
+          {(effectivePage === 'backup' || activePage === 'backup-restore') && <BackupRestorePage />}
+          {effectivePage === 'settings' && <SettingsPage />}
+          {effectivePage === 'about' && <AboutSystemPage />}
+          {(effectivePage === 'sync' || activePage === 'sync-center') && <SyncCenterPage />}
           {![
             'dashboard',
             'products',
@@ -227,7 +233,7 @@ function App() {
             'about',
             'sync',
             'sync-center',
-          ].includes(activePage) && (
+          ].includes(effectivePage) && (
             <div className="page-heading">
               <div>
                 <h1>{pageTitles[activePage] ?? branding.businessName}</h1>

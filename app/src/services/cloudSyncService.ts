@@ -2,6 +2,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDocs,
   onSnapshot,
   setDoc,
   type Unsubscribe,
@@ -10,12 +11,15 @@ import { db } from '../database/posDatabase'
 import { getOrCreateDeviceId } from '../utils/deviceActivation'
 import { firestoreDb } from './firebaseConfig'
 
-export const APP_VERSION = '4.3.0'
-export const GITHUB_REPO = 'kyrograpix/jkr-pos-system'
+export const APP_VERSION = '2.0.0'
+export const GITHUB_REPO = 'kyrograpix/jkr-laundry-pos'
+
+export type DeviceMode = 'main_pos' | 'phone_monitor'
 
 const STORE_SYNC_ID_KEY = 'JKR_POS_v4_store_sync_id'
 const SYNC_ENABLED_KEY = 'JKR_POS_v4_cloud_sync_enabled'
 const ID_MAP_KEY = 'JKR_POS_v4_cloud_id_map'
+const DEVICE_MODE_KEY = 'JKR_LAUNDRY_v2_device_mode'
 
 const SYNC_TABLES = [
   'products',
@@ -35,6 +39,7 @@ type SyncTableName = (typeof SYNC_TABLES)[number]
 export interface SyncStatusState {
   storeSyncId: string
   syncEnabled: boolean
+  deviceMode: DeviceMode
   isOnline: boolean
   isSyncing: boolean
   lastSyncedAt: string | null
@@ -43,10 +48,30 @@ export interface SyncStatusState {
 
 let isApplyingRemote = false
 let activeUnsubscribers: Unsubscribe[] = []
+let heartbeatTimer: ReturnType<typeof setInterval> | null = null
 let hooksRegistered = false
+
+export function getDeviceMode(): DeviceMode {
+  const raw = localStorage.getItem(DEVICE_MODE_KEY)
+  return raw === 'phone_monitor' ? 'phone_monitor' : 'main_pos'
+}
+
+export function setDeviceMode(mode: DeviceMode) {
+  localStorage.setItem(DEVICE_MODE_KEY, mode)
+  if (mode === 'phone_monitor') {
+    localStorage.setItem(SYNC_ENABLED_KEY, 'true')
+  }
+  emitState({
+    deviceMode: mode,
+    syncEnabled: mode === 'phone_monitor' ? true : isCloudSyncEnabled(),
+  })
+  restartCloudSync()
+}
+
 let currentState: SyncStatusState = {
   storeSyncId: getOrCreateStoreSyncId(),
   syncEnabled: isCloudSyncEnabled(),
+  deviceMode: getDeviceMode(),
   isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
   isSyncing: false,
   lastSyncedAt: localStorage.getItem('JKR_POS_v4_last_sync') || null,
@@ -70,7 +95,7 @@ export function getOrCreateStoreSyncId(): string {
   const existing = localStorage.getItem(STORE_SYNC_ID_KEY)
   if (existing && existing.trim().length >= 6) return existing.trim().toUpperCase()
   const devId = getOrCreateDeviceId().replace(/^JKR-/, '')
-  const generated = `STORE-${devId}`
+  const generated = `LND-${devId}`
   localStorage.setItem(STORE_SYNC_ID_KEY, generated)
   return generated
 }
@@ -85,14 +110,16 @@ export function setStoreSyncId(newId: string) {
 }
 
 export function isCloudSyncEnabled(): boolean {
+  if (getDeviceMode() === 'phone_monitor') return true
   const raw = localStorage.getItem(SYNC_ENABLED_KEY)
   return raw === null ? true : raw === 'true'
 }
 
 export function setCloudSyncEnabled(enabled: boolean) {
-  localStorage.setItem(SYNC_ENABLED_KEY, String(enabled))
-  emitState({ syncEnabled: enabled })
-  if (enabled) {
+  const effective = getDeviceMode() === 'phone_monitor' ? true : enabled
+  localStorage.setItem(SYNC_ENABLED_KEY, String(effective))
+  emitState({ syncEnabled: effective })
+  if (effective) {
     restartCloudSync()
   } else {
     stopCloudListeners()
@@ -196,6 +223,9 @@ function formatFirestoreError(err: unknown): string {
 
 async function pushRecordToCloud(tableName: SyncTableName, record: Record<string, unknown>, localKey?: unknown) {
   if (!isCloudSyncEnabled() || isApplyingRemote) return
+  // Phone Sales Monitor mode is strictly read-only
+  if (getDeviceMode() === 'phone_monitor') return
+
   const storeId = sanitizeDocId(getOrCreateStoreSyncId(), 'STORE_DEFAULT')
   const cloudId = getCloudDocId(tableName, record, localKey)
   const payload = sanitizeForFirestore({
@@ -223,6 +253,8 @@ async function pushRecordToCloud(tableName: SyncTableName, record: Record<string
 
 async function deleteRecordFromCloud(tableName: SyncTableName, record: Record<string, unknown>, localKey?: unknown) {
   if (!isCloudSyncEnabled() || isApplyingRemote) return
+  if (getDeviceMode() === 'phone_monitor') return
+
   const storeId = getOrCreateStoreSyncId()
   const cloudId = getCloudDocId(tableName, record, localKey)
   try {
@@ -240,7 +272,7 @@ function registerDexieHooks() {
     const table = db.table(tableName)
 
     table.hook('creating', function (primKey, obj) {
-      if (isApplyingRemote) return
+      if (isApplyingRemote || getDeviceMode() === 'phone_monitor') return
       const snapshot = { ...obj } as Record<string, unknown>
       setTimeout(() => {
         pushRecordToCloud(tableName, snapshot, primKey)
@@ -248,7 +280,7 @@ function registerDexieHooks() {
     })
 
     table.hook('updating', function (modifications, primKey, obj) {
-      if (isApplyingRemote) return
+      if (isApplyingRemote || getDeviceMode() === 'phone_monitor') return
       const merged = { ...obj, ...modifications } as Record<string, unknown>
       setTimeout(() => {
         pushRecordToCloud(tableName, merged, primKey)
@@ -256,7 +288,7 @@ function registerDexieHooks() {
     })
 
     table.hook('deleting', function (primKey, obj) {
-      if (isApplyingRemote) return
+      if (isApplyingRemote || getDeviceMode() === 'phone_monitor') return
       const snapshot = { ...obj } as Record<string, unknown>
       setTimeout(() => {
         deleteRecordFromCloud(tableName, snapshot, primKey)
@@ -268,10 +300,93 @@ function registerDexieHooks() {
 function stopCloudListeners() {
   activeUnsubscribers.forEach((unsub) => unsub())
   activeUnsubscribers = []
+  if (heartbeatTimer) {
+    clearInterval(heartbeatTimer)
+    heartbeatTimer = null
+  }
+}
+
+async function applyCloudDoc(
+  tableName: SyncTableName,
+  cloudId: string,
+  data: Record<string, unknown>,
+  tableMap: Record<string, number>,
+  myDeviceId: string
+) {
+  if (tableName === 'appSettings') {
+    await db.appSettings.put({
+      key: String(data.key || decodeURIComponent(cloudId)),
+      value: String(data.value ?? ''),
+      updatedAt: String(data.updatedAt || new Date().toISOString()),
+    })
+    return
+  }
+
+  let existingLocalId: number | undefined = tableMap[cloudId]
+  if (!existingLocalId && tableName === 'salesTransactions' && data.receiptNumber) {
+    const found = await db.salesTransactions.where('receiptNumber').equals(String(data.receiptNumber)).first()
+    existingLocalId = found?.id
+  } else if (!existingLocalId && tableName === 'orders' && data.orderNumber) {
+    const found = await db.orders.where('orderNumber').equals(String(data.orderNumber)).first()
+    existingLocalId = found?.id
+  } else if (!existingLocalId && tableName === 'quotations' && data.quotationNumber) {
+    const found = await db.quotations.where('quotationNumber').equals(String(data.quotationNumber)).first()
+    existingLocalId = found?.id
+  }
+
+  const cleanRecord = { ...data }
+  delete cleanRecord._cloudId
+  delete cleanRecord._originDeviceId
+  delete cleanRecord._syncedAt
+
+  if (existingLocalId) {
+    cleanRecord.id = existingLocalId
+    await db.table(tableName).put(cleanRecord)
+    tableMap[cloudId] = existingLocalId
+  } else if (data._originDeviceId !== myDeviceId || getDeviceMode() === 'phone_monitor') {
+    delete cleanRecord.id
+    const newId = await db.table(tableName).add(cleanRecord)
+    if (typeof newId === 'number') {
+      tableMap[cloudId] = newId
+    }
+  }
+}
+
+export async function pullAllFromCloud(): Promise<number> {
+  if (!isCloudSyncEnabled()) return 0
+  const storeId = getOrCreateStoreSyncId()
+  const myDeviceId = getOrCreateDeviceId()
+  let pulled = 0
+
+  emitState({ isSyncing: true, lastError: null })
+  isApplyingRemote = true
+  try {
+    const map = loadIdMap()
+    for (const tableName of SYNC_TABLES) {
+      const colRef = collection(firestoreDb, 'stores', storeId, tableName)
+      const snap = await getDocs(colRef)
+      const tableMap = map[tableName] || {}
+      for (const docSnap of snap.docs) {
+        await applyCloudDoc(tableName, docSnap.id, docSnap.data() as Record<string, unknown>, tableMap, myDeviceId)
+        pulled++
+      }
+      map[tableName] = tableMap
+    }
+    saveIdMap(map)
+    const now = new Date().toLocaleTimeString('en-PH', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    localStorage.setItem('JKR_POS_v4_last_sync', now)
+    emitState({ isSyncing: false, lastSyncedAt: now, lastError: null })
+    return pulled
+  } catch (err) {
+    emitState({ isSyncing: false, lastError: formatFirestoreError(err) })
+    return pulled
+  } finally {
+    isApplyingRemote = false
+  }
 }
 
 export async function pushAllLocalToCloud(): Promise<number> {
-  if (!isCloudSyncEnabled()) return 0
+  if (!isCloudSyncEnabled() || getDeviceMode() === 'phone_monitor') return 0
   let total = 0
   emitState({ isSyncing: true, lastError: null })
   for (const tableName of SYNC_TABLES) {
@@ -301,12 +416,14 @@ export function restartCloudSync() {
       colRef,
       async (snapshot) => {
         if (snapshot.empty && !snapshot.metadata.fromCache) {
-          const localCount = await db.table(tableName).count()
-          if (localCount > 0) {
-            const localRows = await db.table(tableName).toArray()
-            for (const row of localRows) {
-              const rec = row as Record<string, unknown>
-              await pushRecordToCloud(tableName, rec, rec.id ?? rec.key)
+          if (getDeviceMode() === 'main_pos') {
+            const localCount = await db.table(tableName).count()
+            if (localCount > 0) {
+              const localRows = await db.table(tableName).toArray()
+              for (const row of localRows) {
+                const rec = row as Record<string, unknown>
+                await pushRecordToCloud(tableName, rec, rec.id ?? rec.key)
+              }
             }
           }
           return
@@ -331,43 +448,7 @@ export function restartCloudSync() {
               continue
             }
 
-            if (tableName === 'appSettings') {
-              await db.appSettings.put({
-                key: String(data.key || decodeURIComponent(cloudId)),
-                value: String(data.value ?? ''),
-                updatedAt: String(data.updatedAt || new Date().toISOString()),
-              })
-              continue
-            }
-
-            let existingLocalId: number | undefined = tableMap[cloudId]
-            if (!existingLocalId && tableName === 'salesTransactions' && data.receiptNumber) {
-              const found = await db.salesTransactions.where('receiptNumber').equals(String(data.receiptNumber)).first()
-              existingLocalId = found?.id
-            } else if (!existingLocalId && tableName === 'orders' && data.orderNumber) {
-              const found = await db.orders.where('orderNumber').equals(String(data.orderNumber)).first()
-              existingLocalId = found?.id
-            } else if (!existingLocalId && tableName === 'quotations' && data.quotationNumber) {
-              const found = await db.quotations.where('quotationNumber').equals(String(data.quotationNumber)).first()
-              existingLocalId = found?.id
-            }
-
-            const cleanRecord = { ...data }
-            delete cleanRecord._cloudId
-            delete cleanRecord._originDeviceId
-            delete cleanRecord._syncedAt
-
-            if (existingLocalId) {
-              cleanRecord.id = existingLocalId
-              await db.table(tableName).put(cleanRecord)
-              tableMap[cloudId] = existingLocalId
-            } else if (data._originDeviceId !== myDeviceId) {
-              delete cleanRecord.id
-              const newId = await db.table(tableName).add(cleanRecord)
-              if (typeof newId === 'number') {
-                tableMap[cloudId] = newId
-              }
-            }
+            await applyCloudDoc(tableName, cloudId, data, tableMap, myDeviceId)
           }
 
           map[tableName] = tableMap
@@ -385,6 +466,13 @@ export function restartCloudSync() {
     )
     activeUnsubscribers.push(unsub)
   }
+
+  // Periodic background auto-sync heartbeat every 20s when online
+  heartbeatTimer = setInterval(() => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return
+    if (currentState.isSyncing) return
+    pullAllFromCloud()
+  }, 20000)
 }
 
 export function initCloudSync() {
@@ -397,6 +485,11 @@ export function initCloudSync() {
     })
     window.addEventListener('offline', () => {
       emitState({ isOnline: false })
+    })
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && isCloudSyncEnabled()) {
+        pullAllFromCloud()
+      }
     })
   }
 

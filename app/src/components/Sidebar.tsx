@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { CSSProperties } from 'react'
+import { getDeviceMode, subscribeSyncStatus, type DeviceMode } from '../services/cloudSyncService'
 
 interface SidebarProps {
   activePage?: string
@@ -16,19 +17,20 @@ interface NavItemConfig {
   id: string
   label: string
   group: 'MAIN MENU' | 'LAUNDRY OPS' | 'SYSTEM'
+  monitorAllowed?: boolean
 }
 
 const NAV_ITEMS: NavItemConfig[] = [
-  { id: 'dashboard', label: 'Dashboard', group: 'MAIN MENU' },
+  { id: 'dashboard', label: 'Dashboard', group: 'MAIN MENU', monitorAllowed: true },
   { id: 'products', label: 'Services & Pricing', group: 'MAIN MENU' },
   { id: 'orders', label: 'Laundry Orders', group: 'MAIN MENU' },
-  { id: 'sales-history', label: 'Sales & Claim History', group: 'MAIN MENU' },
+  { id: 'sales-history', label: 'Sales & Claim History', group: 'MAIN MENU', monitorAllowed: true },
 
   { id: 'inventory', label: 'Laundry Supplies', group: 'LAUNDRY OPS' },
   { id: 'expenses', label: 'Shop Expenses', group: 'LAUNDRY OPS' },
   { id: 'reports', label: 'Financial Reports', group: 'LAUNDRY OPS' },
 
-  { id: 'sync-center', label: 'Sync Center (v2.0)', group: 'SYSTEM' },
+  { id: 'sync-center', label: 'Sync Center (v2.0)', group: 'SYSTEM', monitorAllowed: true },
   { id: 'backup-restore', label: 'Backup & Restore', group: 'SYSTEM' },
   { id: 'settings', label: 'Settings', group: 'SYSTEM' },
   { id: 'about', label: 'About JKR Laundry POS', group: 'SYSTEM' },
@@ -45,9 +47,22 @@ export default function Sidebar({
   businessName,
 }: SidebarProps) {
   const [hoveredId, setHoveredId] = useState<string | null>(null)
+  const [deviceMode, setDeviceMode] = useState<DeviceMode>(() => getDeviceMode())
+
+  useEffect(() => {
+    return subscribeSyncStatus((st) => {
+      setDeviceMode(st.deviceMode)
+    })
+  }, [])
+
+  const isPhoneMonitor = deviceMode === 'phone_monitor'
   const selectedId = activePage || currentPage || 'dashboard'
   const brandTitle = (businessName || 'JKR LAUNDRY POS').trim()
   const logoSrc = (businessLogoUrl || '/jkr-laundry-logo.png').trim()
+
+  const visibleItems = isPhoneMonitor
+    ? NAV_ITEMS.filter((item) => item.monitorAllowed)
+    : NAV_ITEMS
 
   const handleSelect = (id: string) => {
     if (onSelectPage) {
@@ -120,12 +135,12 @@ export default function Sidebar({
               flexShrink: 0,
             }}
           />
-          <div style={{ minWidth: 0, flex: 1 }}>
+          <div style={{ minWidth: 0 }}>
             <div
               style={{
                 fontSize: '12.5px',
                 fontWeight: 800,
-                color: '#0f294a',
+                color: '#0f172a',
                 lineHeight: 1.2,
                 whiteSpace: 'nowrap',
                 overflow: 'hidden',
@@ -136,45 +151,50 @@ export default function Sidebar({
             </div>
             <div
               style={{
-                fontSize: '10.5px',
-                color: '#475569',
-                fontWeight: 600,
+                fontSize: '10px',
+                fontWeight: 700,
+                color: isPhoneMonitor ? '#0d9488' : 'var(--jkr-theme-color, #0284c7)',
+                letterSpacing: '0.04em',
                 marginTop: '2px',
               }}
             >
-              v1.3 Ã¢â‚¬Â¢ Wash &amp; Fold
+              {isPhoneMonitor ? 'PHONE SALES MONITOR' : 'LAUNDRY MANAGEMENT'}
             </div>
           </div>
         </div>
 
-        {/* Grouped Menu Items */}
-        <div style={{ padding: '14px 8px', display: 'flex', flexDirection: 'column', gap: '18px' }}>
-          {groups.map((groupName) => {
-            const items = NAV_ITEMS.filter((item) => item.group === groupName)
+        {/* Navigation Groups */}
+        <div style={{ padding: '10px 10px 4px 10px' }}>
+          {groups.map((group) => {
+            const items = visibleItems.filter((item) => item.group === group)
+            if (items.length === 0) return null
             return (
-              <div key={groupName}>
+              <div key={group} style={{ marginBottom: '12px' }}>
                 <div
                   style={{
                     fontSize: '10px',
                     fontWeight: 700,
                     letterSpacing: '0.07em',
                     color: '#94a3b8',
-                    padding: '0 10px 6px 10px',
+                    padding: '0 8px',
+                    marginBottom: '4px',
                   }}
                 >
-                  {groupName}
+                  {group}
                 </div>
-                <nav style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                <nav style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
                   {items.map((item) => {
-                    const isActive = selectedId === item.id
+                    const isActive =
+                      selectedId === item.id ||
+                      (item.id === 'sales-history' && selectedId === 'history') ||
+                      (item.id === 'sync-center' && selectedId === 'sync') ||
+                      (item.id === 'backup-restore' && selectedId === 'backup')
                     const isHovered = hoveredId === item.id
-
-                    let bgColor = 'transparent'
-                    if (isActive) {
-                      bgColor = '#eff6ff'
-                    } else if (isHovered) {
-                      bgColor = '#f8fafc'
-                    }
+                    const bgColor = isActive
+                      ? '#e0f2fe'
+                      : isHovered
+                      ? '#f1f5f9'
+                      : 'transparent'
 
                     return (
                       <button
@@ -186,12 +206,11 @@ export default function Sidebar({
                         style={{
                           width: '100%',
                           textAlign: 'left',
-                          padding: '9px 10px 9px 12px',
-                          borderRadius: '7px',
                           border: 'none',
-                          borderLeft: isActive ? '3px solid #1d4ed8' : '3px solid transparent',
+                          borderRadius: '7px',
+                          padding: '8px 10px',
                           cursor: 'pointer',
-                          fontSize: '13px',
+                          fontSize: '12.5px',
                           lineHeight: 1.3,
                           fontWeight: isActive ? 700 : 500,
                           backgroundColor: bgColor,
@@ -230,12 +249,22 @@ export default function Sidebar({
               marginBottom: '6px',
             }}
           >
-            LAUNDRY WORKFLOW
+            {isPhoneMonitor ? 'MONITORING MODE' : 'LAUNDRY WORKFLOW'}
           </div>
           <div style={{ fontSize: '11.5px', color: '#475569', lineHeight: 1.45 }}>
-            <div>Ã¢â‚¬Â¢ Wash, Dry &amp; Fold</div>
-            <div>Ã¢â‚¬Â¢ Dry Cleaning &amp; Express</div>
-            <div>Ã¢â‚¬Â¢ Pickup &amp; Claim Tracking</div>
+            {isPhoneMonitor ? (
+              <>
+                <div>• Live Daily Sales Summary</div>
+                <div>• Claimed &amp; Paid History</div>
+                <div>• Read-Only Auto-Sync</div>
+              </>
+            ) : (
+              <>
+                <div>• Wash, Dry &amp; Fold</div>
+                <div>• Dry Cleaning &amp; Express</div>
+                <div>• Pickup &amp; Claim Tracking</div>
+              </>
+            )}
           </div>
         </div>
 
@@ -249,7 +278,7 @@ export default function Sidebar({
             color: '#64748b',
           }}
         >
-          {brandTitle} Ã¢â‚¬Â¢ v1.3
+          {brandTitle} • v2.0
         </div>
       </div>
     </aside>
