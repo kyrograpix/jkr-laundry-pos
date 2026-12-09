@@ -166,7 +166,7 @@ export function BackupRestorePage() {
               throw new Error(`HTTP ${headOrGet.status}`)
             }
             window.open(info.packageZipUrl, '_blank')
-            throw new Error(`Native CapacitorUpdater download failed (${capMsg}). Verified URL (HTTP ${headOrGet.status}) and opened download link.`)
+            throw new Error(`Native OTA downloader unavailable on this tablet (${capMsg}). ZIP link verified (HTTP ${headOrGet.status}) and opened in browser—install via APK for Android updates.`)
           } catch (dlErr) {
             const dlMsg = dlErr instanceof Error ? dlErr.message : String(dlErr)
             throw new Error(`Native CapacitorUpdater download failed (${capMsg}); CapacitorHttp check failed: ${dlMsg}`)
