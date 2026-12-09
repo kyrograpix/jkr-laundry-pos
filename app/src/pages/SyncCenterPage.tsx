@@ -1,3 +1,4 @@
+import { db } from '../database/posDatabase'
 import { useEffect, useState } from 'react'
 import {
   pullAllFromCloud,
@@ -68,6 +69,15 @@ export default function SyncCenterPage() {
         ? 'Naka-Phone Sales Monitor Mode na: Sales summary at history lang ang makikita (Read-Only Auto-Sync).'
         : 'Naka-Main POS Mode na: Full access sa lahat ng laundry operations at two-way auto-sync.'
     )
+  }
+
+  const handleResetAdminPin = async () => {
+    await db.appSettings.delete('adminPinCredential')
+    setPinPromptOpen(false)
+    setPinInput('')
+    setPinError(null)
+    setDeviceMode('main_pos')
+    setStatusMsg('Na-reset ang Admin PIN at naka-Main POS Mode na.')
   }
 
   const handleConfirmPinUnlock = async () => {
@@ -361,6 +371,21 @@ export default function SyncCenterPage() {
                 }}
               >
                 Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleResetAdminPin}
+                style={{
+                  padding: '8px 12px',
+                  borderRadius: '6px',
+                  border: '1px solid #d97706',
+                  backgroundColor: '#fffbeb',
+                  color: '#b45309',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                Reset PIN
               </button>
             </div>
             {pinError && <span style={{ fontSize: '12px', color: '#dc2626' }}>{pinError}</span>}
