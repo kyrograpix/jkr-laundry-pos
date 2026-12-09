@@ -164,7 +164,7 @@ export function BackupRestorePage() {
           setTimeout(() => window.location.reload(), 600)
           return
         } catch (capErr) {
-          const capMsg = capErr instanceof Error ? capErr.message : String(capErr)
+          const capMsg = (capErr instanceof Error) ? capErr.message : String(capErr)
           try {
             const headOrGet = await CapacitorHttp.get({
               url: info.packageZipUrl,
@@ -176,7 +176,7 @@ export function BackupRestorePage() {
             window.open(info.packageZipUrl, '_blank')
             throw new Error(`Native OTA downloader unavailable on this tablet (${capMsg}). ZIP link verified (HTTP ${headOrGet.status}) and opened in browser—install via APK for Android updates.`)
           } catch (dlErr) {
-            const dlMsg = dlErr instanceof Error ? dlErr.message : String(dlErr)
+            const dlMsg = (dlErr instanceof Error) ? dlErr.message : String(dlErr)
             throw new Error(`Native CapacitorUpdater download failed (${capMsg}); CapacitorHttp check failed: ${dlMsg}`)
           }
         }
