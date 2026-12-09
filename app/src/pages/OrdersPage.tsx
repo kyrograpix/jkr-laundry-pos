@@ -63,6 +63,14 @@ function peso(val: number): string {
   return `₱${n.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 }
 
+function escapeHtml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+}
+
 export default function OrdersPage() {
   const [discountType, setDiscountType] = useState<'fixed' | 'percent'>('fixed')
   const [discountValue, setDiscountValue] = useState<number>(0)
@@ -90,9 +98,10 @@ export default function OrdersPage() {
   const [expressChecked, setExpressChecked] = useState<boolean>(false)
   const [noteText, setNoteText] = useState<string>('')
 
-  const [paymentStatus, setPaymentStatus] = useState<'Cash' | 'Downpayment' | 'Unpaid'>('Cash')
+  const [paymentStatus, setPaymentStatus] = useState<'Cash' | 'Downpayment' | 'Unpaid'>('Unpaid')
   const [downpaymentAmount, setDownpaymentAmount] = useState<number>(0)
   const [orderStatus, setOrderStatus] = useState<OrderStatus>('Pending')
+  const [paperWidth, setPaperWidth] = useState<'58mm' | '80mm'>('58mm')
 
   async function refreshOrders() {
     try {
@@ -111,6 +120,7 @@ export default function OrdersPage() {
   useEffect(() => {
     void refreshOrders()
   }, [])
+
   useEffect(() => {
     const syncRates = () => setRates(loadLaundryRates())
     window.addEventListener(RATES_UPDATED_EVENT, syncRates)
@@ -120,7 +130,7 @@ export default function OrdersPage() {
   const servicePresets = useMemo(() => buildServicePresets(rates), [rates])
   const activePreset = useMemo(
     () => servicePresets.find((s) => s.id === selectedServiceId) || servicePresets[0],
-    [selectedServiceId]
+    [selectedServiceId, servicePresets]
   )
 
   const effectiveServiceName = useMemo(() => {
@@ -144,7 +154,7 @@ export default function OrdersPage() {
   const stainRemovalFee = stainRemovalChecked ? (activePreset.isPerKg ? qtyNum * rates.fabConPerKg : 10) : 0
   const expressFee = expressChecked ? rates.expressFee : 0
   const additionalFee = fabConFee + stainRemovalFee + expressFee
-    const grossAmount = baseAmount + additionalFee
+  const grossAmount = baseAmount + additionalFee
   const rawDiscount = Math.max(0, Number(discountValue) || 0)
   const discountAmount =
     discountType === 'percent'
@@ -158,7 +168,7 @@ export default function OrdersPage() {
     return 0
   }, [paymentStatus, totalAmount, downpaymentAmount])
 
-  const remainingBalance = Math.max(0, totalAmount - paidAmount); void remainingBalance
+  const remainingBalance = Math.max(0, totalAmount - paidAmount)
 
   function handleSelectPreset(preset: ServicePreset) {
     setSelectedServiceId(preset.id)
@@ -185,8 +195,9 @@ export default function OrdersPage() {
     setStainRemovalChecked(false)
     setExpressChecked(false)
     setNoteText('')
-    setPaymentStatus('Cash')
+    setPaymentStatus('Unpaid')
     setDownpaymentAmount(0)
+    setDiscountValue(0)
     setOrderStatus('Pending')
     setStatusMessage('')
   }
@@ -203,11 +214,11 @@ export default function OrdersPage() {
     return parts.join(' | ') || 'Standard laundry order'
   }
 
-  async function handleSaveOrder(e?: React.FormEvent) {
-    if (e) e.preventDefault()
+  async function handleSaveOrder(printAfterSave = false) {
     const trimmedCustomer = customerName.trim() || 'Walk-in Customer'
     const specsSummary = buildSpecsSummary()
     const cleanOrderNo = normalizeDisplayOrderNo(orderNumber)
+    const payLabel = remainingBalance <= 0 ? 'PAID' : paidAmount > 0 ? 'PARTIAL' : 'UNPAID'
 
     const payload = {
       orderNumber: cleanOrderNo,
@@ -216,24 +227,32 @@ export default function OrdersPage() {
       date: dateReceived || todayIso(),
       deadline: expectedRelease || todayIso(),
       serviceType: effectiveServiceName,
+      serviceProduct: effectiveServiceName,
       quantity: qtyNum || 1,
       unitPrice: effectiveUnitPrice,
       totalAmount,
       downpayment: paidAmount,
       balance: remainingBalance,
+      paymentStatus: payLabel,
       specifications: specsSummary,
       status: orderStatus,
-    } as unknown as Omit<JobOrder, 'id'>
+      updatedAt: new Date().toISOString(),
+    } as unknown as JobOrder
 
     if (editingId !== null) {
       await db.orders.update(editingId, payload as Partial<JobOrder>)
-      setStatusMessage(`Updated order ${payload.orderNumber}`)
+      setStatusMessage(`Updated order ${payload.orderNumber} (${payLabel})`)
     } else {
-      await db.orders.add(payload as JobOrder)
-      setStatusMessage(`Saved order ${payload.orderNumber}`)
+      const created = { ...payload, createdAt: new Date().toISOString() }
+      const newId = await db.orders.add(created as JobOrder)
+      created.id = newId
+      setStatusMessage(`Saved order ${payload.orderNumber} (${payLabel})`)
     }
 
     await refreshOrders()
+    if (printAfterSave) {
+      handlePrintSlip(payload)
+    }
     setEditingId(null)
     setOrderNumber(generateOrderNumber())
   }
@@ -249,7 +268,7 @@ export default function OrdersPage() {
     const qtyVal = Number(rec.quantity ?? 1)
     setWeightOrQty(Number.isFinite(qtyVal) && qtyVal > 0 ? qtyVal : 1)
 
-    const svcName = String(rec.serviceType || 'Wash, Dry & Fold')
+    const svcName = String(rec.serviceType || rec.serviceProduct || 'Wash, Dry & Fold')
     const matched = servicePresets.find((p) => p.name.toLowerCase() === svcName.toLowerCase())
     if (matched) {
       setSelectedServiceId(matched.id)
@@ -266,9 +285,10 @@ export default function OrdersPage() {
     setExpressChecked(specsStr.toLowerCase().includes('express service'))
     setNoteText(specsStr)
 
-    const balVal = Number(rec.balance ?? 0)
+    const totalVal = Number(rec.totalAmount ?? rec.total ?? 0)
     const dpVal = Number(rec.downpayment ?? 0)
-    if (balVal <= 0) {
+    const balVal = Number(rec.balance ?? Math.max(0, totalVal - dpVal))
+    if (totalVal > 0 && balVal <= 0) {
       setPaymentStatus('Cash')
       setDownpaymentAmount(0)
     } else if (dpVal > 0) {
@@ -285,46 +305,190 @@ export default function OrdersPage() {
 
   async function handleStatusChange(order: JobOrder, nextStatus: OrderStatus) {
     if (!order.id) return
-    await db.orders.update(order.id, { status: nextStatus } as Partial<JobOrder>)
+    const rec = order as unknown as Record<string, unknown>
+    const totalVal = Number(rec.totalAmount ?? rec.total ?? 0)
+    const updates: Record<string, unknown> = {
+      status: nextStatus,
+      updatedAt: new Date().toISOString(),
+    }
+    if (nextStatus === 'Claimed') {
+      updates.downpayment = totalVal
+      updates.balance = 0
+      updates.paymentStatus = 'PAID'
+    }
+    await db.orders.update(order.id, updates as Partial<JobOrder>)
     await refreshOrders()
   }
 
   function handlePrintSlip(order: JobOrder) {
     const rec = order as unknown as Record<string, unknown>
-    const win = window.open('', '_blank', 'width=420,height=600')
+    const win = window.open('', '_blank', 'width=380,height=680')
     if (!win) return
+
     const displayNo = normalizeDisplayOrderNo(order.orderNumber)
     const totalVal = Number(rec.totalAmount ?? rec.total ?? 0)
     const paidVal = Number(rec.downpayment ?? 0)
     const balVal = Number(rec.balance ?? Math.max(0, totalVal - paidVal))
+    const isPaid = totalVal > 0 ? balVal <= 0 : paidVal > 0
+    const isPartial = !isPaid && paidVal > 0
+
+    const paymentBadgeText = isPaid
+      ? '*** PAID IN FULL ***'
+      : isPartial
+      ? `PARTIAL PAID (${peso(paidVal)})`
+      : '*** UNPAID - COLLECT ON CLAIM ***'
+
+    const paymentShortStatus = isPaid ? 'PAID' : isPartial ? 'PARTIAL' : 'UNPAID'
+    const widthCss = paperWidth === '80mm' ? '72mm' : '48mm'
+    const pageCss = paperWidth === '80mm' ? '80mm' : '58mm'
+    const svcLabel = String(rec.serviceType || rec.serviceProduct || 'Laundry Service')
+    const qtyDisplay = Number(rec.quantity ?? 1)
+    const contactDisplay = String(rec.contactNumber || '').trim()
+    const specsDisplay = String(rec.specifications || '').trim()
+    const printedAt = new Date().toLocaleString('en-PH', {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    })
+
     win.document.write(`
+      <!doctype html>
       <html>
         <head>
-          <title>Claim Slip - ${displayNo}</title>
+          <meta charset="UTF-8" />
+          <title>Claim Stub - ${escapeHtml(displayNo)}</title>
           <style>
-            body { font-family: system-ui, sans-serif; padding: 18px; color: #0f172a; }
-            h2 { margin: 0 0 4px 0; color: #0284c7; font-size: 18px; }
-            .sub { color: #64748b; font-size: 12px; margin-bottom: 14px; }
-            .row { display: flex; justify-content: space-between; margin: 6px 0; font-size: 13px; }
-            hr { border: none; border-top: 1px dashed #cbd5e1; margin: 12px 0; }
+            @page {
+              size: ${pageCss} auto;
+              margin: 2mm;
+            }
+            * {
+              box-sizing: border-box;
+            }
+            body {
+              width: ${widthCss};
+              margin: 0 auto;
+              padding: 4px 2px 14px 2px;
+              font-family: 'Courier New', Consolas, monospace;
+              color: #000000;
+              background: #ffffff;
+              font-size: 11px;
+              line-height: 1.32;
+            }
+            .center { text-align: center; }
+            .bold { font-weight: 700; }
+            .shop-name {
+              font-size: 15px;
+              font-weight: 900;
+              letter-spacing: 0.5px;
+              margin: 0;
+            }
+            .stub-title {
+              font-size: 12px;
+              font-weight: 800;
+              margin-top: 2px;
+              letter-spacing: 1px;
+            }
+            .order-no {
+              font-size: 14px;
+              font-weight: 900;
+              margin: 4px 0;
+              padding: 3px 0;
+              border-top: 1px dashed #000;
+              border-bottom: 1px dashed #000;
+            }
+            .pay-stamp {
+              margin: 6px 0;
+              padding: 5px 4px;
+              text-align: center;
+              font-size: 12px;
+              font-weight: 900;
+              border: 2px solid #000000;
+              letter-spacing: 0.4px;
+            }
+            .pay-stamp.unpaid {
+              background: #000000;
+              color: #ffffff;
+            }
+            .row {
+              display: flex;
+              justify-content: space-between;
+              gap: 6px;
+              margin: 2px 0;
+            }
+            .row span:last-child {
+              text-align: right;
+              font-weight: 700;
+            }
+            .divider {
+              border-top: 1px dashed #000000;
+              margin: 6px 0;
+            }
+            .total-row {
+              display: flex;
+              justify-content: space-between;
+              font-size: 13px;
+              font-weight: 900;
+              margin: 3px 0;
+            }
+            .specs-box {
+              font-size: 10px;
+              margin-top: 4px;
+              word-break: break-word;
+            }
+            .footer {
+              margin-top: 8px;
+              text-align: center;
+              font-size: 10px;
+            }
           </style>
         </head>
         <body>
-          <h2>JKR LAUNDRY POS</h2>
-          <div class="sub">Laundry Claim &amp; Order Slip</div>
-          <div class="row"><strong>Order No.:</strong><span>${displayNo}</span></div>
-          <div class="row"><strong>Customer:</strong><span>${order.customerName}</span></div>
-          <div class="row"><strong>Service:</strong><span>${String(rec.serviceType || 'Laundry Order')}</span></div>
-          <div class="row"><strong>Date Received:</strong><span>${order.date || ''}</span></div>
-          <div class="row"><strong>Expected Release:</strong><span>${order.deadline || ''}</span></div>
-          <div class="row"><strong>Status:</strong><span>${order.status}</span></div>
-          <hr />
-          <div class="row"><strong>Total Amount:</strong><strong>${peso(totalVal)}</strong></div>
-          <div class="row"><span>Paid / DP:</span><span>${peso(paidVal)}</span></div>
-          <div class="row"><span>Balance:</span><strong>${peso(balVal)}</strong></div>
-          <hr />
-          <div style="font-size: 12px; color: #475569;">${String(rec.specifications || '')}</div>
-          <script>window.print();</script>
+          <div class="center">
+            <div class="shop-name">JKR LAUNDRY POS</div>
+            <div class="stub-title">CUSTOMER CLAIM STUB</div>
+            <div class="order-no">${escapeHtml(displayNo)}</div>
+          </div>
+
+          <div class="pay-stamp ${isPaid ? 'paid' : 'unpaid'}">
+            ${escapeHtml(paymentBadgeText)}
+          </div>
+
+          <div class="row"><span>Customer:</span><span>${escapeHtml(order.customerName || 'Walk-in')}</span></div>
+          ${contactDisplay ? `<div class="row"><span>Contact:</span><span>${escapeHtml(contactDisplay)}</span></div>` : ''}
+          <div class="row"><span>Received:</span><span>${escapeHtml(order.date || '')}</span></div>
+          <div class="row"><span>Release:</span><span>${escapeHtml(order.deadline || '')}</span></div>
+          <div class="row"><span>Order Status:</span><span>${escapeHtml(String(order.status || 'Pending'))}</span></div>
+
+          <div class="divider"></div>
+
+          <div class="row"><span>Service:</span><span>${escapeHtml(svcLabel)}</span></div>
+          <div class="row"><span>Weight/Qty:</span><span>${qtyDisplay}</span></div>
+          ${specsDisplay ? `<div class="specs-box"><strong>Details:</strong> ${escapeHtml(specsDisplay)}</div>` : ''}
+
+          <div class="divider"></div>
+
+          <div class="total-row"><span>TOTAL:</span><span>${escapeHtml(peso(totalVal))}</span></div>
+          <div class="row"><span>Payment Status:</span><span>${paymentShortStatus}</span></div>
+          <div class="row"><span>Amount Paid:</span><span>${escapeHtml(peso(paidVal))}</span></div>
+          <div class="total-row"><span>BALANCE DUE:</span><span>${escapeHtml(peso(balVal))}</span></div>
+
+          <div class="divider"></div>
+
+          <div class="footer">
+            <div>Please present this claim stub upon pickup.</div>
+            <div>Printed: ${escapeHtml(printedAt)}</div>
+            <div style="margin-top:4px;font-weight:700;">Thank you for trusting us!</div>
+          </div>
+
+          <script>
+            window.onload = function() {
+              window.focus();
+              window.print();
+            };
+          </script>
         </body>
       </html>
     `)
@@ -348,7 +512,7 @@ export default function OrdersPage() {
     const q = searchText.trim().toLowerCase()
     return orders.filter((o) => {
       const rec = o as unknown as Record<string, unknown>
-      const svc = String(rec.serviceType || '')
+      const svc = String(rec.serviceType || rec.serviceProduct || '')
       const specs = String(rec.specifications || '')
       const displayNo = normalizeDisplayOrderNo(o.orderNumber)
       const matchesSearch =
@@ -413,24 +577,59 @@ export default function OrdersPage() {
             Laundry Orders
           </h1>
           <p style={{ margin: '2px 0 0 0', fontSize: '12.5px', color: '#64748b' }}>
-            Encode order details, select laundry service, and review order summary.
+            Encode order details, set payment status (Paid / Unpaid), and print thermal claim stubs.
           </p>
         </div>
-        {statusMessage && (
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
           <div
             style={{
-              backgroundColor: '#e0f2fe',
-              color: '#0369a1',
-              border: '1px solid #7dd3fc',
-              padding: '6px 12px',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px',
+              backgroundColor: '#ffffff',
+              border: '1.5px solid var(--jkr-theme-color, #0284c7)',
               borderRadius: '8px',
+              padding: '4px 8px',
               fontSize: '12px',
               fontWeight: 700,
+              color: '#0f172a',
             }}
           >
-            {statusMessage}
+            <span>Thermal Paper:</span>
+            <select
+              value={paperWidth}
+              onChange={(e) => setPaperWidth(e.target.value === '80mm' ? '80mm' : '58mm')}
+              style={{
+                border: 'none',
+                background: 'transparent',
+                fontWeight: 800,
+                color: 'var(--jkr-theme-color, #0284c7)',
+                cursor: 'pointer',
+                fontSize: '12px',
+              }}
+            >
+              <option value="58mm">58mm</option>
+              <option value="80mm">80mm</option>
+            </select>
           </div>
-        )}
+
+          {statusMessage && (
+            <div
+              style={{
+                backgroundColor: '#e0f2fe',
+                color: '#0369a1',
+                border: '1px solid #7dd3fc',
+                padding: '6px 12px',
+                borderRadius: '8px',
+                fontSize: '12px',
+                fontWeight: 700,
+              }}
+            >
+              {statusMessage}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Main 3-Column Grid */}
@@ -577,7 +776,7 @@ export default function OrdersPage() {
                     checked={fabConChecked}
                     onChange={(e) => setFabConChecked(e.target.checked)}
                   />
-                  <span>Fabric Conditioner (+${peso(rates.fabConPerKg)}/{activePreset.isPerKg ? 'kg' : 'pc'})</span>
+                  <span>Fabric Conditioner (+{peso(rates.fabConPerKg)}/{activePreset.isPerKg ? 'kg' : 'pc'})</span>
                 </label>
                 <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
                   <input
@@ -585,7 +784,7 @@ export default function OrdersPage() {
                     checked={stainRemovalChecked}
                     onChange={(e) => setStainRemovalChecked(e.target.checked)}
                   />
-                  <span>Stain Removal (+${peso(rates.fabConPerKg)}/{activePreset.isPerKg ? 'kg' : 'pc'})</span>
+                  <span>Stain Removal (+{peso(rates.fabConPerKg)}/{activePreset.isPerKg ? 'kg' : 'pc'})</span>
                 </label>
                 <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
                   <input
@@ -593,7 +792,7 @@ export default function OrdersPage() {
                     checked={expressChecked}
                     onChange={(e) => setExpressChecked(e.target.checked)}
                   />
-                  <span>Express Service (+${peso(rates.expressFee)})</span>
+                  <span>Express Service (+{peso(rates.expressFee)})</span>
                 </label>
               </div>
 
@@ -717,14 +916,14 @@ export default function OrdersPage() {
           </div>
         </div>
 
-        {/* COLUMN 3: Order Summary + Payment + Action Buttons + Status Counters */}
+        {/* COLUMN 3: Order Summary + Payment Status + Action Buttons + Status Counters */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', justifyContent: 'space-between' }}>
           <div style={panelStyle}>
             <div style={panelHeaderStyle}>
               <span>Order Summary</span>
             </div>
 
-            <div style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            <div style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: '9px' }}>
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px' }}>
                 <thead>
                   <tr style={{ backgroundColor: '#e0f2fe', color: '#0369a1', textAlign: 'left' }}>
@@ -757,12 +956,12 @@ export default function OrdersPage() {
                 </tbody>
               </table>
 
-              <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: '8px', fontSize: '12.5px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px', color: '#475569' }}>
+              <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: '6px', fontSize: '12px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '3px', color: '#475569' }}>
                   <span>Subtotal</span>
                   <span>{peso(baseAmount)}</span>
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '6px', color: '#475569' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '5px', color: '#475569' }}>
                   <span>Additional Fee</span>
                   <span>{peso(additionalFee)}</span>
                 </div>
@@ -772,17 +971,17 @@ export default function OrdersPage() {
                     justifyContent: 'space-between',
                     alignItems: 'center',
                     backgroundColor: '#f0f9ff',
-                    padding: '8px 10px',
+                    padding: '7px 10px',
                     borderRadius: '8px',
                     border: '1px solid #bae6fd',
                   }}
                 >
-                  <strong style={{ fontSize: '14px', color: '#0f172a' }}>Total Amount</strong>
-                  <strong style={{ fontSize: '18px', color: 'var(--jkr-theme-color, #0284c7)' }}>{peso(totalAmount)}</strong>
+                  <strong style={{ fontSize: '13.5px', color: '#0f172a' }}>Total Amount</strong>
+                  <strong style={{ fontSize: '17px', color: 'var(--jkr-theme-color, #0284c7)' }}>{peso(totalAmount)}</strong>
                 </div>
               </div>
 
-              {/* Discount (Fixed Discount or Percentage) */}
+              {/* Payment Status Selector (PAID / PARTIAL / UNPAID) */}
               <div
                 style={{
                   border: '1.5px solid var(--jkr-theme-color, #0284c7)',
@@ -791,7 +990,110 @@ export default function OrdersPage() {
                   backgroundColor: '#f8fafc',
                   display: 'flex',
                   flexDirection: 'column',
-                  gap: '6px',
+                  gap: '7px',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <label style={{ ...labelStyle, margin: 0 }}>Payment Status (Claim Stub)</label>
+                  <span
+                    style={{
+                      fontSize: '10.5px',
+                      fontWeight: 800,
+                      padding: '2px 7px',
+                      borderRadius: '999px',
+                      backgroundColor: remainingBalance <= 0 ? '#dcfce7' : paidAmount > 0 ? '#fef3c7' : '#fee2e2',
+                      color: remainingBalance <= 0 ? '#15803d' : paidAmount > 0 ? '#b45309' : '#b91c1c',
+                    }}
+                  >
+                    {remainingBalance <= 0 ? 'PAID' : paidAmount > 0 ? 'PARTIAL' : 'UNPAID'}
+                  </span>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px' }}>
+                  <button
+                    type="button"
+                    onClick={() => setPaymentStatus('Cash')}
+                    style={{
+                      padding: '6px 4px',
+                      borderRadius: '6px',
+                      border: paymentStatus === 'Cash' ? '2px solid #16a34a' : '1px solid #cbd5e1',
+                      backgroundColor: paymentStatus === 'Cash' ? '#dcfce7' : '#ffffff',
+                      color: paymentStatus === 'Cash' ? '#15803d' : '#334155',
+                      fontWeight: 800,
+                      fontSize: '11.5px',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    PAID
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPaymentStatus('Downpayment')}
+                    style={{
+                      padding: '6px 4px',
+                      borderRadius: '6px',
+                      border: paymentStatus === 'Downpayment' ? '2px solid #d97706' : '1px solid #cbd5e1',
+                      backgroundColor: paymentStatus === 'Downpayment' ? '#fef3c7' : '#ffffff',
+                      color: paymentStatus === 'Downpayment' ? '#b45309' : '#334155',
+                      fontWeight: 800,
+                      fontSize: '11.5px',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    PARTIAL
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPaymentStatus('Unpaid')
+                      setDownpaymentAmount(0)
+                    }}
+                    style={{
+                      padding: '6px 4px',
+                      borderRadius: '6px',
+                      border: paymentStatus === 'Unpaid' ? '2px solid #dc2626' : '1px solid #cbd5e1',
+                      backgroundColor: paymentStatus === 'Unpaid' ? '#fee2e2' : '#ffffff',
+                      color: paymentStatus === 'Unpaid' ? '#b91c1c' : '#334155',
+                      fontWeight: 800,
+                      fontSize: '11.5px',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    UNPAID
+                  </button>
+                </div>
+
+                {paymentStatus === 'Downpayment' && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                    <span style={{ fontSize: '11.5px', fontWeight: 600, color: '#334155' }}>Downpayment (₱)</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={totalAmount}
+                      step="1"
+                      value={downpaymentAmount}
+                      onChange={(e) => setDownpaymentAmount(Math.max(0, Number(e.target.value) || 0))}
+                      style={{ ...inputStyle, width: '130px', padding: '4px 8px', textAlign: 'right', fontSize: '12px' }}
+                    />
+                  </div>
+                )}
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', fontWeight: 700, color: '#0f172a' }}>
+                  <span>Balance Due on Claim:</span>
+                  <span style={{ color: remainingBalance > 0 ? '#b91c1c' : '#15803d' }}>{peso(remainingBalance)}</span>
+                </div>
+              </div>
+
+              {/* Discount (Fixed Discount or Percentage) */}
+              <div
+                style={{
+                  border: '1px solid #cbd5e1',
+                  borderRadius: '8px',
+                  padding: '7px 10px',
+                  backgroundColor: '#ffffff',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '5px',
                 }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
@@ -799,7 +1101,7 @@ export default function OrdersPage() {
                   <select
                     value={discountType}
                     onChange={(e) => setDiscountType(e.target.value === 'percent' ? 'percent' : 'fixed')}
-                    style={{ ...inputStyle, width: 'auto', minWidth: '142px', padding: '5px 8px', fontSize: '12px' }}
+                    style={{ ...inputStyle, width: 'auto', minWidth: '142px', padding: '4px 8px', fontSize: '12px' }}
                   >
                     <option value="fixed">Fixed Discount (₱)</option>
                     <option value="percent">Percentage (%)</option>
@@ -817,59 +1119,62 @@ export default function OrdersPage() {
                     step={discountType === 'percent' ? '1' : '0.5'}
                     value={discountValue}
                     onChange={(e) => setDiscountValue(Math.max(0, Number(e.target.value) || 0))}
-                    style={{ ...inputStyle, width: '142px', padding: '5px 8px', textAlign: 'right', fontSize: '12.5px' }}
+                    style={{ ...inputStyle, width: '142px', padding: '4px 8px', textAlign: 'right', fontSize: '12.5px' }}
                   />
                 </div>
-
-                {discountAmount > 0 && (
-                  <div
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      fontSize: '12px',
-                      color: '#0369a1',
-                      fontWeight: 700,
-                      paddingTop: '2px',
-                    }}
-                  >
-                    <span>Less Discount</span>
-                    <span>-{peso(discountAmount)}</span>
-                  </div>
-                )}
               </div>
 
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '7px', marginTop: '4px' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginTop: '2px' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveOrder(false)}
+                    style={{
+                      width: '100%',
+                      padding: '9px 10px',
+                      borderRadius: '8px',
+                      border: 'none',
+                      backgroundColor: 'var(--jkr-theme-color, #0284c7)',
+                      color: '#ffffff',
+                      fontWeight: 800,
+                      fontSize: '12.5px',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {editingId !== null ? 'Update Order' : 'Save Order'}
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={() => void handleSaveOrder()}
-                  style={{
-                    width: '100%',
-                    padding: '10px 12px',
-                    borderRadius: '8px',
-                    border: 'none',
-                    backgroundColor: 'var(--jkr-theme-color, #0284c7)',
-                    color: '#ffffff',
-                    fontWeight: 800,
-                    fontSize: '13.5px',
-                    cursor: 'pointer',
-                  }}
-                >
-                  {editingId !== null ? 'Update Order' : 'Save Order'}
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveOrder(true)}
+                    style={{
+                      width: '100%',
+                      padding: '9px 10px',
+                      borderRadius: '8px',
+                      border: 'none',
+                      backgroundColor: '#16a34a',
+                      color: '#ffffff',
+                      fontWeight: 800,
+                      fontSize: '12.5px',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Save &amp; Print Stub
+                  </button>
+                </div>
 
                 <button
                   type="button"
                   onClick={handleResetForm}
                   style={{
                     width: '100%',
-                    padding: '8px 12px',
+                    padding: '7px 12px',
                     borderRadius: '8px',
                     border: '1.5px solid var(--jkr-theme-color, #0284c7)',
                     backgroundColor: '#f8fafc',
                     color: '#334155',
                     fontWeight: 700,
-                    fontSize: '12.5px',
+                    fontSize: '12px',
                     cursor: 'pointer',
                   }}
                 >
@@ -982,6 +1287,7 @@ export default function OrdersPage() {
                   <th style={{ padding: '7px 8px' }}>Service</th>
                   <th style={{ padding: '7px 8px' }}>Date Received</th>
                   <th style={{ padding: '7px 8px' }}>Expected Release</th>
+                  <th style={{ padding: '7px 8px' }}>Payment</th>
                   <th style={{ padding: '7px 8px' }}>Status</th>
                   <th style={{ padding: '7px 8px', textAlign: 'right' }}>Total</th>
                   <th style={{ padding: '7px 8px', textAlign: 'right' }}>Actions</th>
@@ -990,7 +1296,7 @@ export default function OrdersPage() {
               <tbody>
                 {visibleOrders.length === 0 ? (
                   <tr>
-                    <td colSpan={8} style={{ padding: '16px', textAlign: 'center', color: '#64748b' }}>
+                    <td colSpan={9} style={{ padding: '16px', textAlign: 'center', color: '#64748b' }}>
                       No laundry orders yet.
                     </td>
                   </tr>
@@ -998,6 +1304,10 @@ export default function OrdersPage() {
                   visibleOrders.map((ord) => {
                     const r = ord as unknown as Record<string, unknown>
                     const amt = Number(r.totalAmount ?? r.total ?? 0)
+                    const paidVal = Number(r.downpayment ?? 0)
+                    const balVal = Number(r.balance ?? Math.max(0, amt - paidVal))
+                    const isPaid = amt > 0 ? balVal <= 0 : paidVal > 0
+                    const isPartial = !isPaid && paidVal > 0
                     const displayNo = normalizeDisplayOrderNo(ord.orderNumber)
                     return (
                       <tr key={ord.id ?? displayNo} style={{ borderBottom: '1px solid #f1f5f9' }}>
@@ -1005,9 +1315,24 @@ export default function OrdersPage() {
                           {displayNo}
                         </td>
                         <td style={{ padding: '7px 8px', color: '#0f172a', fontWeight: 600 }}>{ord.customerName}</td>
-                        <td style={{ padding: '7px 8px', color: '#334155' }}>{String(r.serviceType || 'Laundry Order')}</td>
+                        <td style={{ padding: '7px 8px', color: '#334155' }}>{String(r.serviceType || r.serviceProduct || 'Laundry Order')}</td>
                         <td style={{ padding: '7px 8px', color: '#475569', whiteSpace: 'nowrap' }}>{ord.date || ''}</td>
                         <td style={{ padding: '7px 8px', color: '#475569', whiteSpace: 'nowrap' }}>{ord.deadline || ''}</td>
+                        <td style={{ padding: '7px 8px', whiteSpace: 'nowrap' }}>
+                          <span
+                            style={{
+                              display: 'inline-block',
+                              padding: '2px 8px',
+                              borderRadius: '999px',
+                              fontSize: '11px',
+                              fontWeight: 800,
+                              backgroundColor: isPaid ? '#dcfce7' : isPartial ? '#fef3c7' : '#fee2e2',
+                              color: isPaid ? '#15803d' : isPartial ? '#b45309' : '#b91c1c',
+                            }}
+                          >
+                            {isPaid ? 'PAID' : isPartial ? 'PARTIAL' : 'UNPAID'}
+                          </span>
+                        </td>
                         <td style={{ padding: '7px 8px' }}>
                           <select
                             value={ord.status}
@@ -1047,7 +1372,7 @@ export default function OrdersPage() {
                               cursor: 'pointer',
                             }}
                           >
-                            Print Slip
+                            Print Claim Stub
                           </button>
                           <button
                             type="button"
