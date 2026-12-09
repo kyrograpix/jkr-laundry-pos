@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Capacitor } from '@capacitor/core'
+import { Capacitor, CapacitorHttp } from '@capacitor/core'
 import { CapacitorUpdater } from '@capgo/capacitor-updater'
 
 interface ReleaseInfo {
@@ -158,21 +158,18 @@ export function BackupRestorePage() {
         } catch (capErr) {
           const capMsg = capErr instanceof Error ? capErr.message : String(capErr)
           try {
-            const resp = await fetch(info.packageZipUrl)
-            if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
-            const blob = await resp.blob()
-            const blobUrl = URL.createObjectURL(blob)
-            const a = document.createElement('a')
-            a.href = blobUrl
-            a.download = `JKR_LAUNDRY_POS_UPDATE_V${info.versionLabel}.zip`
-            document.body.appendChild(a)
-            a.click()
-            document.body.removeChild(a)
-            setTimeout(() => URL.revokeObjectURL(blobUrl), 3000)
-            throw new Error(`Native CapacitorUpdater download failed (${capMsg}). Downloaded ZIP via WebView fallback.`)
+            const headOrGet = await CapacitorHttp.get({
+              url: info.packageZipUrl,
+              responseType: 'blob',
+            })
+            if (headOrGet.status < 200 || headOrGet.status >= 300) {
+              throw new Error(`HTTP ${headOrGet.status}`)
+            }
+            window.open(info.packageZipUrl, '_blank')
+            throw new Error(`Native CapacitorUpdater download failed (${capMsg}). Verified URL (HTTP ${headOrGet.status}) and opened download link.`)
           } catch (dlErr) {
             const dlMsg = dlErr instanceof Error ? dlErr.message : String(dlErr)
-            throw new Error(`Native CapacitorUpdater download failed (${capMsg}); fallback download error: ${dlMsg}`)
+            throw new Error(`Native CapacitorUpdater download failed (${capMsg}); CapacitorHttp check failed: ${dlMsg}`)
           }
         }
       }
