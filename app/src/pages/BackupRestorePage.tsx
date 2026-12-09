@@ -1,6 +1,5 @@
 import { useState } from 'react'
-import { Capacitor, CapacitorHttp } from '@capacitor/core'
-import { CapacitorUpdater } from '@capgo/capacitor-updater'
+import { Capacitor } from '@capacitor/core'
 
 interface ReleaseInfo {
   versionLabel: string
