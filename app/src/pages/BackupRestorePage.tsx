@@ -153,26 +153,11 @@ export function BackupRestorePage() {
       }
 
       if (false && Capacitor.isNativePlatform()) {
-        setStatusBanner(`Downloading & installing v${info.versionLabel} on Android...`)
-        try {
-          const bundle = await CapacitorUpdater.download({
-            url: info.packageZipUrl,
-            version: info.versionLabel,
-          })
-          await CapacitorUpdater.set(bundle)
-          setStatusBanner(`Update v${info.versionLabel} installed! Reloading app...`)
-          setTimeout(() => window.location.reload(), 600)
-          return
-        } catch (capErr) {
-          const capMsg = (capErr instanceof Error) ? capErr.message : String(capErr)
-          try {
-            const headOrGet = await CapacitorHttp.get({
-              url: info.packageZipUrl,
-              responseType: 'blob',
-            })
-            if (headOrGet.status < 200 || headOrGet.status >= 300) {
-              throw new Error(`HTTP ${headOrGet.status}`)
-            }
+        setStatusBanner(`Opening latest APK release page for v${info.versionLabel}...`)
+        window.open(info.releasePageUrl || 'https://github.com/kyrograpix/jkr-laundry-pos/releases/latest', '_blank')
+        setIsError(false)
+        setStatusBanner('Opened latest GitHub release page to download and install the latest APK.')
+        return
             window.open(info.packageZipUrl, '_blank')
             throw new Error(`Native OTA downloader unavailable on this tablet (${capMsg}). ZIP link verified (HTTP ${headOrGet.status}) and opened in browser—install via APK for Android updates.`)
           } catch (dlErr) {
