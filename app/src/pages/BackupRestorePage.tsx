@@ -157,8 +157,23 @@ export function BackupRestorePage() {
           return
         } catch (capErr) {
           const capMsg = capErr instanceof Error ? capErr.message : String(capErr)
-          window.open(info.packageZipUrl, '_blank')
-          throw new Error(`Native CapacitorUpdater download failed (${capMsg}). Opened direct ZIP download as fallback.`)
+          try {
+            const resp = await fetch(info.packageZipUrl)
+            if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
+            const blob = await resp.blob()
+            const blobUrl = URL.createObjectURL(blob)
+            const a = document.createElement('a')
+            a.href = blobUrl
+            a.download = `JKR_LAUNDRY_POS_UPDATE_V${info.versionLabel}.zip`
+            document.body.appendChild(a)
+            a.click()
+            document.body.removeChild(a)
+            setTimeout(() => URL.revokeObjectURL(blobUrl), 3000)
+            throw new Error(`Native CapacitorUpdater download failed (${capMsg}). Downloaded ZIP via WebView fallback.`)
+          } catch (dlErr) {
+            const dlMsg = dlErr instanceof Error ? dlErr.message : String(dlErr)
+            throw new Error(`Native CapacitorUpdater download failed (${capMsg}); fallback download error: ${dlMsg}`)
+          }
         }
       }
 
