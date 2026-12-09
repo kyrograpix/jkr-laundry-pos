@@ -43,7 +43,7 @@ try {
         'index.html',
         'favicon.svg',
         'icons.svg',
-        'kyro-grapix-logo.png'
+        'jkr-laundry-logo.png'
     )
 
     foreach ($file in $requiredFiles) {
@@ -112,7 +112,7 @@ try {
 
     # Create portable manifest
     $manifest = [ordered]@{
-        appName = 'KYRO GRAPIX POS'
+        appName = 'JKR LAUNDRY POS'
         appVersion = $version
         packageType = 'PORTABLE_UPDATE'
         updateFormatVersion = 1
@@ -135,7 +135,7 @@ try {
     )
 
     # Official filename
-    $zipName = "KYRO_GRAPIX_POS_UPDATE_V$version.zip"
+    $zipName = "JKR_LAUNDRY_POS_UPDATE_V$version.zip"
     $zipPath = Join-Path $outputFolder $zipName
 
     if (Test-Path -LiteralPath $zipPath) {
@@ -165,7 +165,7 @@ try {
         'dist/index.html',
         'dist/favicon.svg',
         'dist/icons.svg',
-        'dist/kyro-grapix-logo.png'
+        'dist/jkr-laundry-logo.png'
     )
 
     foreach ($entry in $requiredEntries) {

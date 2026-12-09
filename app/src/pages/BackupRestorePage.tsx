@@ -1,10 +1,8 @@
 import { useState } from 'react'
+import { Capacitor } from '@capacitor/core'
+import { CapacitorUpdater } from '@capgo/capacitor-updater'
 
-const INSTALLED_VERSION = '2.1.0'
-const DEFAULT_GITHUB_REPO = 'kyrograpix/jkr-laundry-pos'
-const DEFAULT_GITHUB_BRANCH = 'main'
-
-interface ReleaseCheckResult {
+interface ReleaseInfo {
   versionLabel: string
   releaseName: string
   publishedLabel: string
@@ -13,49 +11,64 @@ interface ReleaseCheckResult {
   hasUpdate: boolean
 }
 
-export default function BackupRestorePage() {
+const INSTALLED_VERSION = '2.1.0'
+const LOCAL_UPDATE_SERVICE = 'http://127.0.0.1:4180'
+
+function compareSemver(a: string, b: string): number {
+  const pa = a.replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0)
+  const pb = b.replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0)
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const diff = (pa[i] || 0) - (pb[i] || 0)
+    if (diff !== 0) return diff > 0 ? 1 : -1
+  }
+  return 0
+}
+
+export function BackupRestorePage() {
   const [checking, setChecking] = useState(false)
   const [installing, setInstalling] = useState(false)
-  const [latestReleaseText, setLatestReleaseText] = useState('NOT CHECKED')
+  const [releaseData, setReleaseData] = useState<ReleaseInfo | null>(null)
+  const [latestReleaseText, setLatestReleaseText] = useState(INSTALLED_VERSION)
   const [latestReleaseSubtext, setLatestReleaseSubtext] = useState('Click Check for Updates')
   const [statusBanner, setStatusBanner] = useState('')
   const [isError, setIsError] = useState(false)
-  const [releaseData, setReleaseData] = useState<ReleaseCheckResult | null>(null)
 
-  async function fetchLatestGitHubRelease(): Promise<ReleaseCheckResult> {
-    const repo = DEFAULT_GITHUB_REPO.trim()
-    const branch = DEFAULT_GITHUB_BRANCH.trim() || 'main'
+  async function fetchLatestGitHubRelease(): Promise<ReleaseInfo> {
+    const repo = 'kyrograpix/jkr-laundry-pos'
+    const branch = 'main'
 
-    const relResponse = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
-      headers: { Accept: 'application/vnd.github+json' },
-    })
+    const relResponse = await fetch(
+      `https://api.github.com/repos/${repo}/releases/latest`,
+      { headers: { Accept: 'application/vnd.github+json' } }
+    )
 
     if (relResponse.ok) {
-      const data = (await relResponse.json()) as {
+      const relJson = (await relResponse.json()) as {
         tag_name?: string
         name?: string
         published_at?: string
         html_url?: string
-        zipball_url?: string
-        assets?: Array<{ browser_download_url?: string; name?: string }>
+        assets?: Array<{ name?: string; browser_download_url?: string }>
       }
 
-      const tag = (data.tag_name || '').trim() || `v${INSTALLED_VERSION}`
-      const cleanVer = tag.replace(/^v/i, '')
-      const zipAsset = data.assets?.find((a) => (a.name || '').toLowerCase().endsWith('.zip'))
+      const rawTag = (relJson.tag_name || relJson.name || '').trim()
+      const cleanVersion = rawTag.replace(/^v/i, '') || INSTALLED_VERSION
+      const assets = Array.isArray(relJson.assets) ? relJson.assets : []
+      const zipAsset =
+        assets.find((a) => (a.name || '').toUpperCase().includes('JKR_LAUNDRY_POS_UPDATE') && (a.name || '').toLowerCase().endsWith('.zip')) ||
+        assets.find((a) => (a.name || '').toLowerCase().endsWith('.zip'))
 
       return {
-        versionLabel: cleanVer || tag,
-        releaseName: data.name || tag,
-        publishedLabel: data.published_at
-          ? new Date(data.published_at).toLocaleDateString()
+        versionLabel: cleanVersion,
+        releaseName: relJson.name || `Release ${cleanVersion}`,
+        publishedLabel: relJson.published_at
+          ? new Date(relJson.published_at).toLocaleDateString()
           : 'GitHub Release',
-        releasePageUrl: data.html_url || `https://github.com/${repo}/releases`,
+        releasePageUrl: relJson.html_url || `https://github.com/${repo}/releases`,
         packageZipUrl:
           zipAsset?.browser_download_url ||
-          data.zipball_url ||
-          `https://github.com/${repo}/archive/refs/heads/${branch}.zip`,
-        hasUpdate: Boolean(cleanVer && cleanVer !== INSTALLED_VERSION),
+          `https://github.com/${repo}/archive/refs/tags/${encodeURIComponent(rawTag || `v${cleanVersion}`)}.zip`,
+        hasUpdate: compareSemver(cleanVersion, INSTALLED_VERSION) > 0,
       }
     }
 
@@ -66,7 +79,7 @@ export default function BackupRestorePage() {
 
     if (!commitResponse.ok) {
       throw new Error(
-        `Unable to reach GitHub release/commit on ${repo} (${relResponse.status}). Check internet connection or publish a release.`
+        `Unable to reach GitHub release/commit on ${repo} (${relResponse.status}). Check internet connection.`
       )
     }
 
@@ -129,8 +142,51 @@ export default function BackupRestorePage() {
       const info = releaseData || (await fetchLatestGitHubRelease())
       setReleaseData(info)
       setLatestReleaseText(info.versionLabel.toUpperCase())
-      setLatestReleaseSubtext(`Package ready • ${info.publishedLabel}`)
 
+      // 1. Android Native 1-Click OTA via CapacitorUpdater
+      if (Capacitor.isNativePlatform()) {
+        setStatusBanner(`Downloading & installing v${info.versionLabel} on Android...`)
+        const bundle = await CapacitorUpdater.download({
+          url: info.packageZipUrl,
+          version: info.versionLabel,
+        })
+        await CapacitorUpdater.set(bundle)
+        setStatusBanner(`Update v${info.versionLabel} installed! Reloading app...`)
+        setTimeout(() => window.location.reload(), 600)
+        return
+      }
+
+      // 2. Windows Portable 1-Click OTA via Local Update Service (port 4180)
+      let serviceReady = false
+      try {
+        const health = await fetch(`${LOCAL_UPDATE_SERVICE}/health`, { method: 'GET' })
+        serviceReady = health.ok
+      } catch {
+        serviceReady = false
+      }
+
+      if (serviceReady) {
+        setStatusBanner(`Installing v${info.versionLabel} automatically via Portable Update Service...`)
+        const installRes = await fetch(`${LOCAL_UPDATE_SERVICE}/ota-install`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            downloadUrl: info.packageZipUrl,
+            version: info.versionLabel,
+          }),
+        })
+        const installJson = (await installRes.json()) as { success?: boolean; message?: string }
+        if (!installRes.ok || !installJson.success) {
+          throw new Error(installJson.message || 'Portable 1-Click OTA installation failed.')
+        }
+        setLatestReleaseSubtext(`Installed • ${info.publishedLabel}`)
+        setStatusBanner(`1-Click OTA Update to v${info.versionLabel} completed! Reloading...`)
+        setTimeout(() => window.location.reload(), 900)
+        return
+      }
+
+      // 3. Fallback: Direct ZIP download if opened outside Portable Launcher
+      setLatestReleaseSubtext(`Package ready • ${info.publishedLabel}`)
       const anchor = document.createElement('a')
       anchor.href = info.packageZipUrl
       anchor.target = '_blank'
@@ -140,12 +196,12 @@ export default function BackupRestorePage() {
       document.body.removeChild(anchor)
 
       setStatusBanner(
-        `Downloading OTA package (${info.versionLabel}) from GitHub. Extract and overwrite app/dist while keeping local browser data intact, then press Ctrl + Shift + R.`
+        `Downloading OTA package (${info.versionLabel}). Open via Start-JKR-Laundry-POS.bat next time for automatic 1-Click OTA without extracting.`
       )
     } catch (err) {
       setIsError(true)
       setStatusBanner(
-        err instanceof Error ? err.message : 'Unable to download OTA update package.'
+        err instanceof Error ? err.message : 'Unable to install OTA update package.'
       )
     } finally {
       setInstalling(false)
@@ -220,7 +276,7 @@ export default function BackupRestorePage() {
                   color: '#64748b',
                 }}
               >
-                Check and install verified updates directly from GitHub Releases.
+                1-Click verified updates directly from GitHub Releases (No ZIP extraction needed).
               </p>
             </div>
           </div>
@@ -236,7 +292,7 @@ export default function BackupRestorePage() {
               borderRadius: '999px',
             }}
           >
-            GITHUB OTA
+            1-CLICK GITHUB OTA
           </span>
         </div>
 
@@ -358,15 +414,16 @@ export default function BackupRestorePage() {
               padding: '10px 16px',
               borderRadius: '8px',
               border: 'none',
-              backgroundColor: '#93c5fd',
+              backgroundColor: '#16a34a',
               color: '#ffffff',
               fontWeight: 800,
               fontSize: '12px',
               letterSpacing: '0.04em',
               cursor: checking || installing ? 'not-allowed' : 'pointer',
+              opacity: checking || installing ? 0.75 : 1,
             }}
           >
-            {installing ? '↓ PREPARING OTA...' : '↓ DOWNLOAD & INSTALL OTA'}
+            {installing ? '↓ INSTALLING OTA...' : '↓ DOWNLOAD & INSTALL OTA'}
           </button>
         </div>
 

@@ -1,4 +1,4 @@
-﻿import http from 'node:http'
+import http from 'node:http'
 import https from 'node:https'
 import { spawn } from 'node:child_process'
 import {
@@ -21,6 +21,8 @@ import { pipeline } from 'node:stream/promises'
 const HOST = '127.0.0.1'
 const PORT = 4180
 const ALLOWED_ORIGINS = new Set([
+  'http://127.0.0.1:5188',
+  'http://localhost:5188',
   'http://127.0.0.1:5180',
   'http://localhost:5180',
   'http://127.0.0.1:5175',
@@ -30,7 +32,7 @@ const ALLOWED_ORIGINS = new Set([
 ])
 
 const MAX_UPLOAD_SIZE = 100 * 1024 * 1024
-const DEFAULT_GITHUB_REPO = 'kyrograpix/jkr-pos-updates'
+const DEFAULT_GITHUB_REPO = 'kyrograpix/jkr-laundry-pos'
 
 const SERVICE_DIR = path.dirname(fileURLToPath(import.meta.url))
 const PORTABLE_ROOT = path.resolve(
@@ -45,7 +47,7 @@ let updateInProgress = false
 
 function getCurrentInstalledVersion() {
   try {
-    const manifestPath = path.join(PORTABLE_ROOT, 'POS', 'dist', 'portable-manifest.json')
+    const manifestPath = path.join(PORTABLE_ROOT, 'dist', 'portable-manifest.json')
     if (existsSync(manifestPath)) {
       const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
       if (manifest?.appVersion) return String(manifest.appVersion).trim()
@@ -249,7 +251,7 @@ async function handleOtaCheck(req, res) {
     const zipAsset = assets.find(a =>
       typeof a?.name === 'string' &&
       a.name.toLowerCase().endsWith('.zip') &&
-      a.name.toUpperCase().includes('JKR_POS_UPDATE')
+      a.name.toUpperCase().includes('JKR_LAUNDRY_POS_UPDATE')
     ) || assets.find(a => typeof a?.name === 'string' && a.name.toLowerCase().endsWith('.zip'))
 
     if (!zipAsset || !zipAsset.browser_download_url) {
@@ -392,7 +394,7 @@ async function handleExport(req, res) {
       throw new Error('Generated portable update ZIP is invalid or empty.')
     }
 
-    const filename = `JKR_POS_UPDATE_V${exportVersion}.zip`
+    const filename = `JKR_LAUNDRY_POS_UPDATE_V${exportVersion}.zip`
 
     res.writeHead(200, {
       'Content-Type': 'application/zip',
@@ -478,7 +480,7 @@ async function handleValidateOrUpdate(req, res) {
 
     sendJson(res, 200, {
       success: true,
-      message: 'JKR POS SYSTEM update completed successfully.',
+      message: 'JKR LAUNDRY POS update completed successfully.',
       appVersion,
       output: update.stdout
     })
@@ -499,8 +501,8 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'GET' && req.url === '/health' && !origin) {
     sendJson(res, 200, {
       status: 'ready',
-      service: 'JKR POS SYSTEM Update Service',
-      app: 'JKR POS SYSTEM',
+      service: 'JKR LAUNDRY POS Update Service',
+      app: 'JKR LAUNDRY POS',
       version: getCurrentInstalledVersion()
     })
     return
@@ -526,7 +528,7 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'GET' && req.url === '/health') {
     sendJson(res, 200, {
       status: 'ready',
-      service: 'JKR POS SYSTEM Update Service',
+      service: 'JKR LAUNDRY POS Update Service',
       version: getCurrentInstalledVersion()
     })
     return
@@ -561,7 +563,7 @@ server.on('error', error => {
 })
 
 server.listen(PORT, HOST, () => {
-  console.log(`JKR POS SYSTEM UPDATE SERVICE READY: http://${HOST}:${PORT}`)
+  console.log(`JKR LAUNDRY POS UPDATE SERVICE READY: http://${HOST}:${PORT}`)
   console.log(`PORTABLE ROOT: ${PORTABLE_ROOT}`)
   console.log(`INSTALLED VERSION: ${getCurrentInstalledVersion()}`)
 })

@@ -1,4 +1,4 @@
-﻿
+
 param(
     [Parameter(Mandatory = $true)]
     [string]$ZipPath
@@ -13,7 +13,7 @@ $zip = $null
 
 try {
     Write-Host ""
-    Write-Host "KYRO GRAPIX POS - PORTABLE UPDATE VALIDATOR" -ForegroundColor Cyan
+    Write-Host "JKR LAUNDRY POS - PORTABLE UPDATE VALIDATOR" -ForegroundColor Cyan
     Write-Host "============================================" -ForegroundColor Cyan
 
     # Resolve ZIP path
@@ -142,7 +142,7 @@ try {
     }
 
     # Validate manifest identity
-    if ($manifest.appName -ne 'KYRO GRAPIX POS') {
+    if ($manifest.appName -ne 'JKR LAUNDRY POS') {
         throw "Invalid application name."
     }
 
@@ -170,7 +170,7 @@ try {
         'dist/index.html',
         'dist/favicon.svg',
         'dist/icons.svg',
-        'dist/kyro-grapix-logo.png'
+        'dist/jkr-laundry-logo.png'
     )
 
     foreach ($requiredFile in $requiredFiles) {

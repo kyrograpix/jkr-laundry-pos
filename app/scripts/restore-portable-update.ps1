@@ -1,4 +1,4 @@
-﻿
+
 param(
     [Parameter(Mandatory = $true)]
     [string]$ZipPath,
@@ -54,15 +54,12 @@ try {
     $ZipPath = (Resolve-Path -LiteralPath $ZipPath).Path
 
     $launcher = Join-Path $PortableRoot "KyroGrapixLauncher.exe"
-    $posFolder = Join-Path $PortableRoot "POS"
-    $currentDist = Join-Path $posFolder "dist"
+    $currentDist = Join-Path $PortableRoot "dist"
     $backupFolder = Join-Path $PortableRoot "Backups"
     $tempFolder = Join-Path $PortableRoot "Temp"
     $validator = Join-Path $PortableRoot "UpdateService\validate-portable-update.ps1"
 
-    if (!(Test-Path -LiteralPath $launcher -PathType Leaf)) {
-        throw "Portable launcher executable is missing. Wrong PortableRoot?"
-    }
+    
 
     if (!(Test-Path -LiteralPath $currentDist -PathType Container)) {
         throw "Current POS\dist folder is missing."
@@ -129,7 +126,7 @@ try {
         "index.html",
         "favicon.svg",
         "icons.svg",
-        "kyro-grapix-logo.png"
+        "jkr-laundry-logo.png"
     )
 
     foreach ($file in $requiredFiles) {
