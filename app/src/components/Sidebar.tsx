@@ -31,7 +31,7 @@ const NAV_ITEMS: NavItemConfig[] = [
   { id: 'expenses', label: 'Shop Expenses', group: 'LAUNDRY OPS' },
   { id: 'reports', label: 'Financial Reports', group: 'LAUNDRY OPS' },
 
-  { id: 'sync-center', label: 'Sync Center (v2.2)', group: 'SYSTEM', monitorAllowed: true },
+  { id: 'sync-center', label: 'Sync Center (v2.3)', group: 'SYSTEM', monitorAllowed: true },
   { id: 'backup-restore', label: 'Backup & Restore', group: 'SYSTEM' },
   { id: 'settings', label: 'Settings', group: 'SYSTEM' },
   { id: 'about', label: 'About JKR Laundry POS', group: 'SYSTEM' },
