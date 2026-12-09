@@ -11,7 +11,7 @@ import { db } from '../database/posDatabase'
 import { getOrCreateDeviceId } from '../utils/deviceActivation'
 import { firestoreDb } from './firebaseConfig'
 
-export const APP_VERSION = '2.0.0'
+export const APP_VERSION = '2.1.0'
 export const GITHUB_REPO = 'kyrograpix/jkr-laundry-pos'
 
 export type DeviceMode = 'main_pos' | 'phone_monitor'

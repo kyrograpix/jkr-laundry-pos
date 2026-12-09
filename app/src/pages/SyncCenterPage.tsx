@@ -99,7 +99,7 @@ export default function SyncCenterPage() {
     <div style={{ display: 'grid', gap: '20px', maxWidth: '840px' }}>
       <div className="page-heading">
         <div>
-          <h1>Sync Center (v2.0)</h1>
+          <h1>Sync Center (v2.1)</h1>
           <p>Real-Time & Periodic Auto-Sync sa pagitan ng Windows POS, Android Tablet, at Phone Monitor</p>
         </div>
       </div>

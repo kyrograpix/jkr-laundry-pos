@@ -1,6 +1,6 @@
 import { useState } from 'react'
 
-const INSTALLED_VERSION = '2.0.0'
+const INSTALLED_VERSION = '2.1.0'
 const DEFAULT_GITHUB_REPO = 'kyrograpix/jkr-laundry-pos'
 const DEFAULT_GITHUB_BRANCH = 'main'
 
