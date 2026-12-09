@@ -24,6 +24,7 @@ const NAV_ITEMS: NavItemConfig[] = [
   { id: 'dashboard', label: 'Dashboard', group: 'MAIN MENU', monitorAllowed: true },
   { id: 'products', label: 'Services & Pricing', group: 'MAIN MENU' },
   { id: 'orders', label: 'Laundry Orders', group: 'MAIN MENU' },
+  { id: 'customers', label: 'Customers', group: 'MAIN MENU' },
   { id: 'sales-history', label: 'Sales & Claim History', group: 'MAIN MENU', monitorAllowed: true },
 
   { id: 'inventory', label: 'Laundry Supplies', group: 'LAUNDRY OPS' },
@@ -278,7 +279,7 @@ export default function Sidebar({
             color: '#64748b',
           }}
         >
-          {brandTitle} • v2.2
+          {brandTitle} • v2.3
         </div>
       </div>
     </aside>

@@ -11,7 +11,7 @@ interface ReleaseInfo {
   hasUpdate: boolean
 }
 
-const INSTALLED_VERSION = '2.2.0'
+const INSTALLED_VERSION = '2.3.0'
 const LOCAL_UPDATE_SERVICE = 'http://127.0.0.1:4180'
 
 function compareSemver(a: string, b: string): number {

@@ -1,5 +1,6 @@
 import { loadLaundryRates, RATES_UPDATED_EVENT, type LaundryRatesConfig } from '../utils/laundryRates'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { matchCustomersByFirstLetterOrPrefix, upsertCustomer, type RegularCustomer } from '../utils/customerDirectory'
 import { db, type JobOrder, type OrderStatus } from '../database/posDatabase'
 
 interface ServicePreset {
@@ -85,6 +86,9 @@ export default function OrdersPage() {
   const [orderNumber, setOrderNumber] = useState<string>(() => generateOrderNumber())
   const [customerName, setCustomerName] = useState<string>('')
   const [contactNumber, setContactNumber] = useState<string>('')
+  const [customerSuggestions, setCustomerSuggestions] = useState<RegularCustomer[]>([])
+  const [showCustomerDropdown, setShowCustomerDropdown] = useState<boolean>(false)
+  const customerBoxRef = useRef<HTMLDivElement | null>(null)
   const [dateReceived, setDateReceived] = useState<string>(() => todayIso())
   const [expectedRelease, setExpectedRelease] = useState<string>(() => addDaysIso(1))
   const [weightOrQty, setWeightOrQty] = useState<number>(5)
@@ -216,6 +220,9 @@ export default function OrdersPage() {
 
   async function handleSaveOrder(printAfterSave = false) {
     const trimmedCustomer = customerName.trim() || 'Walk-in Customer'
+    if (customerName.trim()) {
+      upsertCustomer({ name: customerName.trim(), contactNumber: contactNumber.trim() })
+    }
     const specsSummary = buildSpecsSummary()
     const cleanOrderNo = normalizeDisplayOrderNo(orderNumber)
     const payLabel = remainingBalance <= 0 ? 'PAID' : paidAmount > 0 ? 'PARTIAL' : 'UNPAID'
@@ -681,15 +688,78 @@ export default function OrdersPage() {
                 </div>
               </div>
 
-              <div>
+              <div ref={customerBoxRef} style={{ position: 'relative' }}>
                 <label style={labelStyle}>Customer Name</label>
                 <input
                   type="text"
                   value={customerName}
-                  onChange={(e) => setCustomerName(e.target.value)}
-                  placeholder="Customer full name"
+                  onFocus={() => {
+                    const matches = matchCustomersByFirstLetterOrPrefix(customerName)
+                    setCustomerSuggestions(matches)
+                    setShowCustomerDropdown(matches.length > 0)
+                  }}
+                  onChange={(e) => {
+                    const nextVal = e.target.value
+                    setCustomerName(nextVal)
+                    const matches = matchCustomersByFirstLetterOrPrefix(nextVal)
+                    setCustomerSuggestions(matches)
+                    setShowCustomerDropdown(nextVal.trim().length > 0 && matches.length > 0)
+                  }}
+                  placeholder="Type first letter (e.g., M) or full name"
                   style={inputStyle}
                 />
+                {showCustomerDropdown && customerSuggestions.length > 0 && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: '100%',
+                      left: 0,
+                      right: 0,
+                      zIndex: 30,
+                      marginTop: '4px',
+                      backgroundColor: '#ffffff',
+                      border: '1px solid #cbd5e1',
+                      borderRadius: '8px',
+                      boxShadow: '0 8px 20px rgba(15, 23, 42, 0.12)',
+                      maxHeight: '220px',
+                      overflowY: 'auto',
+                    }}
+                  >
+                    {customerSuggestions.map((cust) => (
+                      <button
+                        key={cust.id}
+                        type="button"
+                        onMouseDown={(ev) => {
+                          ev.preventDefault()
+                          setCustomerName(cust.name)
+                          if (cust.contactNumber) setContactNumber(cust.contactNumber)
+                          setShowCustomerDropdown(false)
+                        }}
+                        style={{
+                          width: '100%',
+                          textAlign: 'left',
+                          padding: '8px 10px',
+                          border: 'none',
+                          borderBottom: '1px solid #f1f5f9',
+                          backgroundColor: '#ffffff',
+                          cursor: 'pointer',
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: '8px',
+                        }}
+                      >
+                        <div>
+                          <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#0f172a' }}>{cust.name}</div>
+                          {cust.notes && <div style={{ fontSize: '11px', color: '#0284c7' }}>{cust.notes}</div>}
+                        </div>
+                        <div style={{ fontSize: '11.5px', color: '#475569', whiteSpace: 'nowrap' }}>
+                          {cust.contactNumber || 'No contact'}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div>

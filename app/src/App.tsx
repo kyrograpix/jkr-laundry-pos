@@ -9,6 +9,7 @@ import BackupRestorePage from './pages/BackupRestorePage'
 import DashboardPage from './pages/DashboardPage'
 import QuotationPage from './pages/QuotationPage'
 import OrdersPage from './pages/OrdersPage'
+import CustomersPage from './pages/CustomersPage'
 import InventoryPage from './pages/InventoryPage'
 import ExpensesPage from './pages/ExpensesPage'
 import ReportsPage from './pages/ReportsPage'
@@ -37,6 +38,7 @@ const pageTitles: Record<string, string> = {
   Quotation: 'Quotation',
   inventory: 'Inventory Management',
   orders: 'Order Management',
+  customers: 'Regular Customers',
   expenses: 'Expenses',
   'profit-counter': 'Profit Counter',
   'profit-logs': 'Profit Logs',
@@ -208,6 +210,7 @@ function App() {
           {effectivePage === 'Quotation' && <QuotationPage />}
           {effectivePage === 'inventory' && <InventoryPage />}
           {effectivePage === 'orders' && <OrdersPage />}
+          {effectivePage === 'customers' && <CustomersPage />}
           {effectivePage === 'expenses' && <ExpensesPage />}
           {effectivePage === 'reports' && <ReportsPage />}
           {(effectivePage === 'backup' || activePage === 'backup-restore') && <BackupRestorePage />}
@@ -225,6 +228,7 @@ function App() {
             'Quotation',
             'inventory',
             'orders',
+            'customers',
             'expenses',
             'reports',
             'backup',
