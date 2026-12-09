@@ -35,9 +35,8 @@ const MAX_UPLOAD_SIZE = 100 * 1024 * 1024
 const DEFAULT_GITHUB_REPO = 'kyrograpix/jkr-laundry-pos'
 
 const SERVICE_DIR = path.dirname(fileURLToPath(import.meta.url))
-const PORTABLE_ROOT = path.resolve(
-  process.argv[2] || path.join(SERVICE_DIR, '..')
-)
+const rawArg = String(process.argv[2] || '').replace(/^[\s"'']+|[\s"'']+$/g, '')
+const PORTABLE_ROOT = path.resolve(rawArg || path.join(SERVICE_DIR, '..'))
 const TEMP_ROOT = path.join(PORTABLE_ROOT, 'Temp')
 const VALIDATOR = path.join(SERVICE_DIR, 'validate-portable-update.ps1')
 const RESTORE_SCRIPT = path.join(SERVICE_DIR, 'restore-portable-update.ps1')

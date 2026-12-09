@@ -146,14 +146,20 @@ export function BackupRestorePage() {
       // 1. Android Native 1-Click OTA via CapacitorUpdater
       if (Capacitor.isNativePlatform()) {
         setStatusBanner(`Downloading & installing v${info.versionLabel} on Android...`)
-        const bundle = await CapacitorUpdater.download({
-          url: info.packageZipUrl,
-          version: info.versionLabel,
-        })
-        await CapacitorUpdater.set(bundle)
-        setStatusBanner(`Update v${info.versionLabel} installed! Reloading app...`)
-        setTimeout(() => window.location.reload(), 600)
-        return
+        try {
+          const bundle = await CapacitorUpdater.download({
+            url: info.packageZipUrl,
+            version: info.versionLabel,
+          })
+          await CapacitorUpdater.set(bundle)
+          setStatusBanner(`Update v${info.versionLabel} installed! Reloading app...`)
+          setTimeout(() => window.location.reload(), 600)
+          return
+        } catch (capErr) {
+          const capMsg = capErr instanceof Error ? capErr.message : String(capErr)
+          window.open(info.packageZipUrl, '_blank')
+          throw new Error(`Native CapacitorUpdater download failed (${capMsg}). Opened direct ZIP download as fallback.`)
+        }
       }
 
       // 2. Windows Portable 1-Click OTA via Local Update Service (port 4180)
