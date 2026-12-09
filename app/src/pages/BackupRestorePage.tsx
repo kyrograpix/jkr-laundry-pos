@@ -152,20 +152,6 @@ export function BackupRestorePage() {
         return
       }
 
-      if (false && Capacitor.isNativePlatform()) {
-        setStatusBanner(`Opening latest APK release page for v${info.versionLabel}...`)
-        window.open(info.releasePageUrl || 'https://github.com/kyrograpix/jkr-laundry-pos/releases/latest', '_blank')
-        setIsError(false)
-        setStatusBanner('Opened latest GitHub release page to download and install the latest APK.')
-        return
-            window.open(info.packageZipUrl, '_blank')
-            throw new Error(`Native OTA downloader unavailable on this tablet (${capMsg}). ZIP link verified (HTTP ${headOrGet.status}) and opened in browser—install via APK for Android updates.`)
-          } catch (dlErr) {
-            const dlMsg = (dlErr instanceof Error) ? dlErr.message : String(dlErr)
-            throw new Error(`Native CapacitorUpdater download failed (${capMsg}); CapacitorHttp check failed: ${dlMsg}`)
-          }
-        }
-      }
 
       // 2. Windows Portable 1-Click OTA via Local Update Service (port 4180)
       let serviceReady = false
