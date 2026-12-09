@@ -446,3 +446,5 @@ export function BackupRestorePage() {
     </div>
   )
 }
+
+export default BackupRestorePage
